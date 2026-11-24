@@ -54,20 +54,27 @@ export function useFormDraftPersistence<T>({
   }, [formBId, hydrated, stepKey]);
 
   function persistDraftIfAllowed() {
-    if (!formBId || !hydrated || restoreOfferRef.current != null) {
+    if (!formBId || !hydrated) {
       return;
     }
     saveFormDraft(formBId, stepKey, draftRef.current);
+    if (restoreOfferRef.current != null) {
+      setRestoreOffer(null);
+    }
+  }
+
+  function saveDraftNow() {
+    persistDraftIfAllowed();
   }
 
   useEffect(() => {
-    if (!formBId || !hydrated || restoreOffer != null) {
+    if (!formBId || !hydrated) {
       return;
     }
 
     const timer = window.setTimeout(() => {
       persistDraftIfAllowed();
-    }, 2000);
+    }, 500);
 
     return () => window.clearTimeout(timer);
   }, [formBId, stepKey, draft, hydrated, restoreOffer]);
@@ -119,5 +126,5 @@ export function useFormDraftPersistence<T>({
     setRestoreOffer(null);
   }
 
-  return { restoreOffer, acceptRestore, dismissRestore, clearDraft };
+  return { restoreOffer, acceptRestore, dismissRestore, clearDraft, saveDraftNow };
 }

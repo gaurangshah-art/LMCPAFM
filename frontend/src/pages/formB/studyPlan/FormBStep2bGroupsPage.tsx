@@ -22,6 +22,7 @@ export function FormBStep2bGroupsPage() {
     validateGroups,
     validatePhases,
     trySaveProgress,
+    saveDraftNow,
   } = useFormBStudyPlan();
 
   const phaseParam = Number(searchParams.get("phase") ?? "1");
@@ -50,8 +51,9 @@ export function FormBStep2bGroupsPage() {
   async function continueToRationale() {
     const phaseError = validatePhases();
     if (phaseError) {
-      showValidationError(phaseError);
-      navigate(studyPlanStepUrl("plan", formBId));
+      showValidationError(
+        `${phaseError} Use “Back to plan” to complete phase details (dates, parameters, surgery fields).`,
+      );
       return;
     }
     const groupError = validateGroups();
@@ -59,9 +61,11 @@ export function FormBStep2bGroupsPage() {
       showValidationError(groupError);
       return;
     }
-    const progress = await trySaveProgress({ requireRationale: false });
-    if (progress.message && !progress.saved) {
+    saveDraftNow();
+    const progress = await trySaveProgress({ requireRationale: false, validate: "complete" });
+    if (!progress.saved && progress.message) {
       showValidationError(progress.message);
+      return;
     }
     navigate(studyPlanStepUrl("rationale", formBId));
   }

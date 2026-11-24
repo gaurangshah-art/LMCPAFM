@@ -35,6 +35,7 @@ export function FormBStep2bPlanPage() {
     removeEndpoint,
     validatePhases,
     trySaveProgress,
+    saveDraftNow,
     previewAnnexurePdf,
   } = useFormBStudyPlan();
 
@@ -44,10 +45,8 @@ export function FormBStep2bPlanPage() {
       showValidationError(phaseError);
       return;
     }
-    const progress = await trySaveProgress({ requireRationale: false });
-    if (progress.message && !progress.saved) {
-      showValidationError(progress.message);
-    }
+    saveDraftNow();
+    void trySaveProgress({ requireRationale: false, validate: "complete" });
     navigate(studyPlanStepUrl("groups", formBId));
   }
 

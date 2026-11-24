@@ -147,8 +147,10 @@ type FormBStudyPlanContextValue = {
   saveToServer: (nextPath?: string) => Promise<boolean>;
   trySaveProgress: (options?: {
     requireRationale?: boolean;
+    validate?: "phases" | "complete" | "all";
   }) => Promise<{ saved: boolean; message?: string }>;
   previewAnnexurePdf: () => Promise<void>;
+  saveDraftNow: () => void;
 };
 
 const FormBStudyPlanContext = createContext<FormBStudyPlanContextValue | null>(null);
@@ -225,9 +227,12 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
             });
           }
         }
-      } catch {
+      } catch (loadError) {
         if (!cancelled) {
-          setPhases([emptyPhase(1)]);
+          setErrorMessage(
+            getApiErrorMessage(loadError) ||
+              "Could not load the saved study plan. Your in-progress edits are kept in this browser.",
+          );
         }
       } finally {
         if (!cancelled) setLoadingSaved(false);
@@ -267,7 +272,7 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     return JSON.stringify(saved) !== JSON.stringify(current);
   }, []);
 
-  const { restoreOffer, acceptRestore, dismissRestore, clearDraft } = useFormDraftPersistence({
+  const { restoreOffer, acceptRestore, dismissRestore, clearDraft, saveDraftNow } = useFormDraftPersistence({
     formBId,
     stepKey: "step2b",
     draft: step2bDraft,
@@ -544,16 +549,32 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
 
   async function trySaveProgress(options?: {
     requireRationale?: boolean;
+    validate?: "phases" | "complete" | "all";
   }): Promise<{ saved: boolean; message?: string }> {
     if (!formBId) {
       return { saved: false, message: "Form B ID missing." };
     }
-    const planError = validateComplete();
+    const validateMode =
+      options?.validate ?? (options?.requireRationale === false ? "complete" : "all");
+    const planError = validatePhases();
     if (planError) {
       return {
         saved: false,
         message: `${planError} Your edits are kept in this browser until you can save.`,
       };
+    }
+    if (validateMode === "complete" || validateMode === "all") {
+      const groupError = validateGroups();
+      if (groupError) {
+        return {
+          saved: false,
+          message: `${groupError} Your edits are kept in this browser until you can save.`,
+        };
+      }
+    }
+    if (validateMode === "phases") {
+      saveDraftNow();
+      return { saved: true };
     }
     if (options?.requireRationale !== false) {
       const hazardError = validateHazardChoice();
@@ -575,7 +596,11 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
       await persistStudyPlan();
       return { saved: true };
     } catch (error) {
-      return { saved: false, message: getApiErrorMessage(error) };
+      saveDraftNow();
+      return {
+        saved: false,
+        message: `${getApiErrorMessage(error)} Your edits are kept in this browser.`,
+      };
     }
   }
 
@@ -647,6 +672,7 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     saveToServer,
     trySaveProgress,
     previewAnnexurePdf,
+    saveDraftNow,
   };
 
   if (loadingSaved || resolvingFormB) {
