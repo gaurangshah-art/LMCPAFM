@@ -8,7 +8,12 @@ export function validateOneStudyPhase(
   phase: FormBStudyPhaseEntry,
 ): string | null {
   if (!phase.phase_name.trim()) return "Every phase needs a name.";
-  if (!phase.objective?.trim()) return `Phase "${phase.phase_name}" needs an objective.`;
+  if (!phase.objective?.trim()) {
+    return (
+      `Phase "${phase.phase_name}" needs an objective in Step 2b ` +
+      `(Study objective box — not Step 2 project objectives).`
+    );
+  }
   if (!phase.planned_start_date) {
     return `Phase "${phase.phase_name}" needs a planned start date.`;
   }

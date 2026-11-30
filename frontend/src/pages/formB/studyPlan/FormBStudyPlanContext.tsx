@@ -145,6 +145,8 @@ type FormBStudyPlanContextValue = {
   validateAnimalRationale: () => string | null;
   validateHazardChoice: () => string | null;
   saveToServer: (nextPath?: string) => Promise<boolean>;
+  savePhaseProgressToServer: () => Promise<{ ok: boolean; message?: string }>;
+  studyPlanServerSaveHint: string | null;
   trySaveProgress: (options?: {
     requireRationale?: boolean;
     validate?: "phases" | "complete" | "all";
@@ -182,6 +184,7 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     createDefaultProjectSpeciesStrain(),
   );
   const [speciesOptions, setSpeciesOptions] = useState<LookupOption[]>([]);
+  const [studyPlanServerSaveHint, setStudyPlanServerSaveHint] = useState<string | null>(null);
 
   const speciesIdsInPlan = useMemo(() => {
     const fromGroups = phases.flatMap((phase) => phase.groups.map((group) => group.species_id));
@@ -493,22 +496,57 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     [specialHazards],
   );
 
-  async function persistStudyPlan(): Promise<void> {
-    if (!formBId) {
-      throw new Error("Form B ID missing.");
-    }
+  function buildStudyPlanSavePayload() {
     const syncedPhases = applyProjectSpeciesStrainToPhases(phases, projectSpeciesStrain);
     const payloadPhases = buildStudyPlanPayloadPhases(syncedPhases, syncPhaseCap);
-    await saveFormBStudyPlan({
-      form_b_id: formBId,
+    return {
+      form_b_id: formBId!,
       design_rationale: designRationale.trim() || "Preclinical study plan",
       phases: payloadPhases,
       animal_rationale: serializeAnimalRationale(animalRationale),
       project_species_strain: serializeProjectSpeciesStrain(projectSpeciesStrain),
       hazard_profile: serializeStudyPlanHazardProfile(specialHazards),
-    });
-    clearDraft();
+    };
   }
+
+  async function savePhaseProgressToServer(): Promise<{ ok: boolean; message?: string }> {
+    if (!formBId) {
+      return { ok: false, message: "Form B ID missing." };
+    }
+    const planError = validatePhases();
+    if (planError) {
+      return { ok: false, message: planError };
+    }
+    try {
+      await saveFormBStudyPlan(buildStudyPlanSavePayload(), { draft: true });
+      setStudyPlanServerSaveHint("Study plan saved to the server.");
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: getApiErrorMessage(error) };
+    }
+  }
+
+  async function persistStudyPlan(): Promise<void> {
+    if (!formBId) {
+      throw new Error("Form B ID missing.");
+    }
+    await saveFormBStudyPlan(buildStudyPlanSavePayload());
+    clearDraft();
+    setStudyPlanServerSaveHint("Study plan saved.");
+  }
+
+  useEffect(() => {
+    if (!formBId || loadingSaved || submitted) {
+      return;
+    }
+    if (validatePhases()) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void savePhaseProgressToServer();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [phases, designRationale, projectSpeciesStrain, formBId, loadingSaved, submitted]);
 
   async function saveToServer(nextPath?: string): Promise<boolean> {
     if (!formBId) {
@@ -670,6 +708,8 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     validateAnimalRationale,
     validateHazardChoice,
     saveToServer,
+    savePhaseProgressToServer,
+    studyPlanServerSaveHint,
     trySaveProgress,
     previewAnnexurePdf,
     saveDraftNow,
@@ -681,6 +721,11 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
 
   return (
     <FormBStudyPlanContext.Provider value={value}>
+      {studyPlanServerSaveHint ? (
+        <p className="field-help" style={{ margin: "0 0 0.5rem 0.25rem" }} role="status">
+          {studyPlanServerSaveHint}
+        </p>
+      ) : null}
       {restoreOffer ? (
         <div className="page-card" style={{ marginBottom: "0.5rem" }}>
           <DraftRestoreBanner

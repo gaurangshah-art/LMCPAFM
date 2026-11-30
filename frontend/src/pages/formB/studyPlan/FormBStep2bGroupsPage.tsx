@@ -35,6 +35,7 @@ export function FormBStep2bGroupsPage() {
     validateGroups,
     validatePhases,
     trySaveProgress,
+    savePhaseProgressToServer,
     saveDraftNow,
   } = useFormBStudyPlan();
 
@@ -89,6 +90,12 @@ export function FormBStep2bGroupsPage() {
           block: "start",
         });
       });
+      return;
+    }
+
+    const progressSave = await savePhaseProgressToServer();
+    if (!progressSave.ok) {
+      showValidationError(progressSave.message ?? "Could not save study plan.");
       return;
     }
 

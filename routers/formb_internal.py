@@ -149,13 +149,14 @@ def read_form_b_study_plan(
 def save_form_b_study_plan(
     form_b_id: int,
     payload: FormBStudyPlanSave,
+    draft: bool = Query(False, description="Save Step 2b progress without full validation"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_investigator),
 ):
     if payload.form_b_id != form_b_id:
         raise HTTPException(status_code=400, detail="Form B ID mismatch.")
     try:
-        return save_study_plan(db, current_user, payload)
+        return save_study_plan(db, current_user, payload, draft=draft)
     except CRUDValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

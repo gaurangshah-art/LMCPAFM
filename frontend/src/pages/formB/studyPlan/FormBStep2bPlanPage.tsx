@@ -29,7 +29,7 @@ export function FormBStep2bPlanPage() {
     setDesignRationale,
     addPhase,
     validatePhases,
-    trySaveProgress,
+    savePhaseProgressToServer,
     saveDraftNow,
     previewAnnexurePdf,
   } = useFormBStudyPlan();
@@ -41,7 +41,11 @@ export function FormBStep2bPlanPage() {
       return;
     }
     saveDraftNow();
-    void trySaveProgress({ requireRationale: false, validate: "complete" });
+    const saved = await savePhaseProgressToServer();
+    if (!saved.ok) {
+      showValidationError(saved.message ?? "Could not save study plan.");
+      return;
+    }
     navigate(studyPlanStepUrl("groups", formBId));
   }
 

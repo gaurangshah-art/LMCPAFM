@@ -412,10 +412,14 @@ export async function getFormBStudyPlan(formBId: number): Promise<FormBStudyPlan
   return data;
 }
 
-export async function saveFormBStudyPlan(payload: FormBStudyPlanPayload): Promise<FormBStudyPlanRead> {
+export async function saveFormBStudyPlan(
+  payload: FormBStudyPlanPayload,
+  options?: { draft?: boolean },
+): Promise<FormBStudyPlanRead> {
   const { data } = await apiClient.put<FormBStudyPlanRead>(
     `/formb/${payload.form_b_id}/study-plan`,
     payload,
+    { params: options?.draft ? { draft: true } : undefined },
   );
   return data;
 }

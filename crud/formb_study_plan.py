@@ -343,12 +343,60 @@ def _validate_species_strain_group(db: Session, group) -> None:
         raise CRUDValidationError(str(exc)) from exc
 
 
+def validate_study_plan_draft_payload(db: Session, form_b_id: int, payload: FormBStudyPlanSave) -> None:
+    """Save progress while the investigator is still on Step 2b (relaxed group rules)."""
+    if not payload.phases:
+        raise CRUDValidationError("Add at least one study phase.")
+
+    for phase in payload.phases:
+        name = phase.phase_name.strip() or f"Phase {phase.sequence_order}"
+        if not (phase.objective or "").strip():
+            raise CRUDValidationError(
+                f"Phase '{name}' needs an objective in Step 2b "
+                "(Study objective — not the Step 2 project objectives field)."
+            )
+        if not phase.planned_start_date:
+            raise CRUDValidationError(f"Phase '{name}' needs a planned start date.")
+        if not phase.planned_duration_weeks or phase.planned_duration_weeks <= 0:
+            raise CRUDValidationError(f"Phase '{name}' needs a planned duration in weeks.")
+        if not phase.groups:
+            raise CRUDValidationError(f"Phase '{name}' needs at least one group.")
+        if not phase.endpoints:
+            raise CRUDValidationError(f"Phase '{name}': add at least one study evaluation parameter.")
+        for endpoint in phase.endpoints:
+            if not endpoint.parameter_name.strip():
+                raise CRUDValidationError(
+                    f"Phase '{name}': every evaluation parameter needs a name."
+                )
+            if not endpoint.schedule_detail.strip():
+                raise CRUDValidationError(
+                    f"Phase '{name}': enter frequency/timing for '{endpoint.parameter_name}'."
+                )
+        if not (phase.blood_withdrawal_volume or "").strip():
+            raise CRUDValidationError(
+                f"Phase '{name}': enter amount of blood to be withdrawn (or 'Not applicable')."
+            )
+        if not (phase.blood_withdrawal_site or "").strip():
+            raise CRUDValidationError(
+                f"Phase '{name}': enter site of blood withdrawal (or 'Not applicable')."
+            )
+        if not (phase.surgical_procedure or "").strip():
+            raise CRUDValidationError(
+                f"Phase '{name}': describe any surgical procedure (or 'None')."
+            )
+
+
 def validate_study_plan_payload(db: Session, form_b_id: int, payload: FormBStudyPlanSave) -> None:
     if not payload.phases:
         raise CRUDValidationError("Add at least one study phase.")
 
     phase_total = 0
     for phase in payload.phases:
+        if not (phase.objective or "").strip():
+            raise CRUDValidationError(
+                f"Phase '{phase.phase_name}' needs an objective in Step 2b "
+                "(Study objective — not Step 2 project objectives)."
+            )
         if phase.phase_code not in STUDY_PHASE_CODES:
             raise CRUDValidationError(f"Invalid phase code: {phase.phase_code}")
         if phase.animal_cap <= 0:
@@ -446,9 +494,12 @@ def _delete_existing_phases(db: Session, form_b_id: int) -> None:
     db.flush()
 
 
-def save_study_plan(db: Session, user: User, payload: FormBStudyPlanSave) -> dict:
+def save_study_plan(db: Session, user: User, payload: FormBStudyPlanSave, *, draft: bool = False) -> dict:
     form_b = get_editable_form_b(db, user, payload.form_b_id)
-    validate_study_plan_payload(db, form_b.id, payload)
+    if draft:
+        validate_study_plan_draft_payload(db, form_b.id, payload)
+    else:
+        validate_study_plan_payload(db, form_b.id, payload)
     _delete_existing_phases(db, form_b.id)
 
     phase_by_sequence: dict[int, FormBStudyPhase] = {}
@@ -543,7 +594,7 @@ def save_study_plan(db: Session, user: User, payload: FormBStudyPlanSave) -> dic
 
     application_data = dict(form_b.application_data or {})
     step2b_payload = {
-        "completed": True,
+        "completed": not draft,
         "design_rationale": (payload.design_rationale or "").strip(),
         "phase_count": len(payload.phases),
         "total_animals": sum(phase.animal_cap for phase in payload.phases),
@@ -556,7 +607,8 @@ def save_study_plan(db: Session, user: User, payload: FormBStudyPlanSave) -> dic
         step2b_payload["hazard_profile"] = payload.hazard_profile.model_dump()
     application_data[STEP2B_KEY] = step2b_payload
     form_b.application_data = application_data
-    _sync_step3_from_study_plan(db, form_b, payload)
+    if not draft:
+        _sync_step3_from_study_plan(db, form_b, payload)
 
     db.commit()
     db.refresh(form_b)

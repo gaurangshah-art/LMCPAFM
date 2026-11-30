@@ -69,7 +69,7 @@ export function FormBStudyPlanPhaseFields({
             value={phase.objective ?? ""}
             onChange={(e) => updatePhase(phaseIndex, { objective: e.target.value })}
             rows={2}
-            placeholder="Brief objective for this phase"
+            placeholder="Brief objective for this phase (Step 2b only — not Step 2 project objectives)"
           />
         </label>
         <label>
