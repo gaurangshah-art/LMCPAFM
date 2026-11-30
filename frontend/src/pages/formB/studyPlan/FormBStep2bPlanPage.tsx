@@ -52,7 +52,7 @@ export function FormBStep2bPlanPage() {
         formBId={formBId}
         submitted={submitted}
         title="Form B – Step 2b (1 of 3): Study plan"
-        subtitle="Phases and parameters only — groups and justification are on the next pages."
+        subtitle="Most projects use one study phase. Enter parameters here; groups and justification come next."
       />
 
       <FormRequiredLegend />
@@ -71,12 +71,18 @@ export function FormBStep2bPlanPage() {
           </div>
 
           <label className="full-width page-section">
-            Overall design rationale (how phases fit together)
+            {phases.length > 1
+              ? "Overall design rationale (how phases fit together)"
+              : "Optional — brief study design notes"}
             <textarea
               value={designRationale}
               onChange={(e) => setDesignRationale(e.target.value)}
               rows={3}
-              placeholder="e.g. Pilot dose-finding, then pivotal efficacy with the chosen dose."
+              placeholder={
+                phases.length > 1
+                  ? "e.g. Pilot dose-finding, then pivotal efficacy with the chosen dose."
+                  : "e.g. Single-arm efficacy in diabetic rats with standard care controls. Leave blank if not needed."
+              }
             />
           </label>
 
@@ -89,22 +95,30 @@ export function FormBStep2bPlanPage() {
             onChange={handleProjectSpeciesStrainChange}
           />
 
+          {phases.length > 1 && (
+            <p className="field-help page-section" style={{ marginBottom: 0 }}>
+              This protocol has {phases.length} phases. Complete each section below.
+            </p>
+          )}
+
           {phases.map((phase, phaseIndex) => (
             <section key={`phase-${phase.sequence_order}`} className="page-section" style={{ marginTop: "1rem" }}>
               <h3>
-                Phase {phase.sequence_order}: {phase.phase_name || "Untitled"}
+                {phases.length === 1
+                  ? "Study parameters"
+                  : `Phase ${phase.sequence_order}: ${phase.phase_name || "Untitled"}`}
               </h3>
               <p className="field-help">
                 {phase.groups.length} group(s), {phase.animal_cap} animals — edit groups on the next
                 page.
               </p>
-              <FormBStudyPlanPhaseFields phaseIndex={phaseIndex} />
+              <FormBStudyPlanPhaseFields phaseIndex={phaseIndex} singlePhase={phases.length === 1} />
             </section>
           ))}
 
           <div className="wizard-actions" style={{ marginTop: "1rem" }}>
             <button type="button" className="btn-secondary" onClick={addPhase}>
-              + Add phase
+              {phases.length === 1 ? "+ Add a second phase (pilot / pivotal only if needed)" : "+ Add phase"}
             </button>
             <button
               type="button"

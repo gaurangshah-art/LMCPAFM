@@ -7,8 +7,8 @@ import type {
 import { defaultEndpoints, defaultFate } from "../../../constants/formBStudyPlan";
 
 export const PHASE_CODES = [
-  { value: "pilot", label: "Pilot" },
   { value: "main", label: "Main study" },
+  { value: "pilot", label: "Pilot" },
   { value: "pivotal", label: "Pivotal" },
   { value: "dose_finding", label: "Dose finding" },
   { value: "extension", label: "Extension" },
@@ -64,8 +64,8 @@ export function emptyGroup(animalCount = 6): FormBStudyGroupEntry {
 export function emptyPhase(order = 1): FormBStudyPhaseEntry {
   const groups = [emptyGroup(6)];
   return {
-    phase_code: order === 1 ? "pilot" : "main",
-    phase_name: order === 1 ? "Phase 1" : `Phase ${order}`,
+    phase_code: "main",
+    phase_name: order === 1 ? "Main study" : `Phase ${order}`,
     sequence_order: order,
     objective: "",
     planned_start_date: null,

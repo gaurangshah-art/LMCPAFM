@@ -76,14 +76,13 @@ export function FormBStep2bGroupsPage() {
       const target = phaseIssueIndexes[0] ?? 0;
       setActivePhaseIndex(target);
       const tabsNeedingWork = phaseIssueIndexes.map((i) => phases[i]?.phase_name || `Phase ${i + 1}`);
-      showValidationError(
-        [
-          phaseError,
-          tabsNeedingWork.length > 1
+      const phaseHint =
+        phases.length === 1
+          ? "Complete the Study details section above your groups."
+          : tabsNeedingWork.length > 1
             ? `Also check tabs: ${tabsNeedingWork.join(", ")}.`
-            : "Complete the Phase details section on this tab.",
-        ].join(" "),
-      );
+            : "Complete the phase details section on this tab.";
+      showValidationError([phaseError, phaseHint].join(" "));
       window.requestAnimationFrame(() => {
         document.getElementById("formb-phase-details")?.scrollIntoView({
           behavior: "smooth",
@@ -126,7 +125,11 @@ export function FormBStep2bGroupsPage() {
         formBId={formBId}
         submitted={submitted}
         title="Form B – Step 2b (2 of 3): Study groups"
-        subtitle="For each tab: complete Phase details, then groups. Tabs marked “needs phase details” must be fixed before you continue."
+        subtitle={
+          phases.length === 1
+            ? "Complete study details and groups below, then continue."
+            : "For each tab: complete phase details, then groups. Tabs marked “needs phase details” must be fixed before you continue."
+        }
       />
 
       <FormRequiredLegend />
@@ -144,32 +147,36 @@ export function FormBStep2bGroupsPage() {
             onChange={handleProjectSpeciesStrainChange}
           />
 
-          <div className="quick-nav-grid dashboard-quick-actions" role="tablist" aria-label="Study phases">
-            {phases.map((phase, index) => (
-              <button
-                key={`phase-tab-${phase.sequence_order}`}
-                type="button"
-                role="tab"
-                aria-selected={index === activePhaseIndex}
-                className={
-                  index === activePhaseIndex
-                    ? "btn"
-                    : `btn btn-secondary${
-                        phaseIssueIndexes.includes(index) || groupIssueIndexes.includes(index)
-                          ? " study-plan-tab--attention"
-                          : ""
-                      }`
-                }
-                onClick={() => setActivePhaseIndex(index)}
-              >
-                {phaseTabLabel(index)}
-              </button>
-            ))}
-          </div>
+          {phases.length > 1 && (
+            <div className="quick-nav-grid dashboard-quick-actions" role="tablist" aria-label="Study phases">
+              {phases.map((phase, index) => (
+                <button
+                  key={`phase-tab-${phase.sequence_order}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={index === activePhaseIndex}
+                  className={
+                    index === activePhaseIndex
+                      ? "btn"
+                      : `btn btn-secondary${
+                          phaseIssueIndexes.includes(index) || groupIssueIndexes.includes(index)
+                            ? " study-plan-tab--attention"
+                            : ""
+                        }`
+                  }
+                  onClick={() => setActivePhaseIndex(index)}
+                >
+                  {phaseTabLabel(index)}
+                </button>
+              ))}
+            </div>
+          )}
 
           <section className="page-section" style={{ marginTop: "1rem" }}>
             <h3>
-              Phase {activePhase.sequence_order}: {activePhase.phase_name || "Untitled"}
+              {phases.length === 1
+                ? "Groups and dosing"
+                : `Phase ${activePhase.sequence_order}: ${activePhase.phase_name || "Untitled"}`}
             </h3>
             <p className="field-help">
               Phase total: {activePhase.animal_cap} animals across {activePhase.groups.length}{" "}
@@ -179,6 +186,7 @@ export function FormBStep2bGroupsPage() {
             <FormBStudyPlanPhaseFields
               phaseIndex={activePhaseIndex}
               sectionId="formb-phase-details"
+              singlePhase={phases.length === 1}
             />
 
             {activePhase.groups.map((group, groupIndex) => (

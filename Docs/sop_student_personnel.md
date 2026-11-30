@@ -184,10 +184,12 @@ Use the same screens as faculty (`Form B` Steps **1–7**). Below is **student-o
 
 ### Step 2b — Study plan (Annexure I)
 
+**Most MSc/PhD projects use a single study phase** in the app (default). Use **+ Add a second phase** only if your protocol has separate pilot and main (or similar) stages.
+
 | Area | Student: what to fill | Do **not** |
 |------|------------------------|------------|
-| Design rationale | Why this experimental design (from protocol) | Vague one-liners |
-| Phases | Codes, names, dates, animal caps per guide’s design | Animal caps that exceed what guide approved |
+| Design rationale | Optional for one-phase studies; required narrative if you add multiple phases | Vague one-liners |
+| Phases | For one phase: **study objective**, dates, groups, endpoints | Skipping objective while filling groups only |
 | Groups | Control/treatment counts, species/strain (**one project species/strain** unless mixed study) | Mismatched species per group without guide approval |
 | Dosing | For treatment/sham groups: agent, dose, route, frequency | Incomplete dosing rows on treatment groups |
 | Endpoints | What is measured and when | Empty endpoints |

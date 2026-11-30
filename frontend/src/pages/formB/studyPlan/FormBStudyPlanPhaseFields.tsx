@@ -6,10 +6,16 @@ import { useFormBStudyPlan } from "./FormBStudyPlanContext";
 interface FormBStudyPlanPhaseFieldsProps {
   phaseIndex: number;
   sectionId?: string;
+  /** When the plan has only one phase, use simpler labels (most LMCP projects). */
+  singlePhase?: boolean;
 }
 
 /** Phase metadata, endpoints, and blood/surgery — editable on plan or groups pages. */
-export function FormBStudyPlanPhaseFields({ phaseIndex, sectionId }: FormBStudyPlanPhaseFieldsProps) {
+export function FormBStudyPlanPhaseFields({
+  phaseIndex,
+  sectionId,
+  singlePhase = false,
+}: FormBStudyPlanPhaseFieldsProps) {
   const {
     phases,
     updatePhase,
@@ -29,13 +35,15 @@ export function FormBStudyPlanPhaseFields({ phaseIndex, sectionId }: FormBStudyP
       className="page-section nested-section"
       style={{ marginTop: "0.75rem" }}
     >
-      <h4>Phase details</h4>
+      <h4>{singlePhase ? "Study details" : "Phase details"}</h4>
       <p className="field-help">
-        Required for IAEC. You can edit these here or on the study plan page.
+        {singlePhase
+          ? "Required for IAEC (objective, dates, endpoints, procedures)."
+          : "Required for IAEC. You can edit these here or on the study plan page."}
       </p>
       <div className="form-grid">
         <label>
-          Phase type
+          {singlePhase ? "Study type" : "Phase type"}
           <select
             value={phase.phase_code}
             onChange={(e) => updatePhase(phaseIndex, { phase_code: e.target.value })}
@@ -48,14 +56,14 @@ export function FormBStudyPlanPhaseFields({ phaseIndex, sectionId }: FormBStudyP
           </select>
         </label>
         <label>
-          Phase name
+          {singlePhase ? "Short label (for PDF)" : "Phase name"}
           <input
             value={phase.phase_name}
             onChange={(e) => updatePhase(phaseIndex, { phase_name: e.target.value })}
           />
         </label>
         <label className="full-width">
-          Phase objective
+          {singlePhase ? "Study objective" : "Phase objective"}
           <RequiredMark />
           <textarea
             value={phase.objective ?? ""}
