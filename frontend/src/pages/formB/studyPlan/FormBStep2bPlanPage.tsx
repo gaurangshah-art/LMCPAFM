@@ -1,10 +1,9 @@
 import { useNavigate } from "react-router-dom";
-import { ENDPOINT_SCHEDULE_TYPES } from "../../../constants/formBStudyPlan";
 import { FormRequiredLegend } from "../../../components/common/FormRequiredLegend";
 import { WizardActionBar } from "../../../components/common/WizardActionBar";
 import { FormBProjectSpeciesStrainSection } from "../../../components/formB/FormBProjectSpeciesStrainSection";
 import { FormBWizardPageHeader } from "../../../components/formB/FormBWizardPageHeader";
-import { PHASE_CODES } from "./formBStudyPlanModel";
+import { FormBStudyPlanPhaseFields } from "./FormBStudyPlanPhaseFields";
 import { studyPlanStepUrl, useFormBStudyPlan } from "./FormBStudyPlanContext";
 
 export function FormBStep2bPlanPage() {
@@ -28,11 +27,7 @@ export function FormBStep2bPlanPage() {
     animalSummary,
     designRationale,
     setDesignRationale,
-    updatePhase,
     addPhase,
-    updateEndpoint,
-    addEndpoint,
-    removeEndpoint,
     validatePhases,
     trySaveProgress,
     saveDraftNow,
@@ -103,174 +98,7 @@ export function FormBStep2bPlanPage() {
                 {phase.groups.length} group(s), {phase.animal_cap} animals — edit groups on the next
                 page.
               </p>
-              <div className="form-grid">
-                <label>
-                  Phase type
-                  <select
-                    value={phase.phase_code}
-                    onChange={(e) => updatePhase(phaseIndex, { phase_code: e.target.value })}
-                  >
-                    {PHASE_CODES.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Phase name
-                  <input
-                    value={phase.phase_name}
-                    onChange={(e) => updatePhase(phaseIndex, { phase_name: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Planned start
-                  <input
-                    type="date"
-                    value={phase.planned_start_date ?? ""}
-                    onChange={(e) =>
-                      updatePhase(phaseIndex, { planned_start_date: e.target.value || null })
-                    }
-                  />
-                </label>
-                <label>
-                  Duration (weeks)
-                  <input
-                    type="number"
-                    min={1}
-                    value={phase.planned_duration_weeks ?? ""}
-                    onChange={(e) =>
-                      updatePhase(phaseIndex, {
-                        planned_duration_weeks: e.target.value ? Number(e.target.value) : null,
-                      })
-                    }
-                  />
-                </label>
-                <label className="full-width">
-                  Phase objective
-                  <textarea
-                    value={phase.objective ?? ""}
-                    onChange={(e) => updatePhase(phaseIndex, { objective: e.target.value })}
-                  />
-                </label>
-              </div>
-
-              <div className="page-section nested-section" style={{ marginTop: "0.75rem" }}>
-                <h4>Evaluation parameters (all groups in this phase)</h4>
-                <table className="data-table compact-table">
-                  <thead>
-                    <tr>
-                      <th>Parameter</th>
-                      <th>Frequency type</th>
-                      <th>Frequency / schedule</th>
-                      <th>Method (optional)</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {phase.endpoints.map((endpoint, endpointIndex) => (
-                      <tr key={`endpoint-${phaseIndex}-${endpointIndex}`}>
-                        <td>
-                          <input
-                            value={endpoint.parameter_name}
-                            onChange={(e) =>
-                              updateEndpoint(phaseIndex, endpointIndex, {
-                                parameter_name: e.target.value,
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <select
-                            value={endpoint.schedule_type}
-                            onChange={(e) =>
-                              updateEndpoint(phaseIndex, endpointIndex, {
-                                schedule_type: e.target.value,
-                              })
-                            }
-                          >
-                            {ENDPOINT_SCHEDULE_TYPES.map((option) => (
-                              <option key={option.value} value={option.value}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            value={endpoint.schedule_detail}
-                            onChange={(e) =>
-                              updateEndpoint(phaseIndex, endpointIndex, {
-                                schedule_detail: e.target.value,
-                              })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            value={endpoint.method ?? ""}
-                            onChange={(e) =>
-                              updateEndpoint(phaseIndex, endpointIndex, { method: e.target.value })
-                            }
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-link danger"
-                            onClick={() => removeEndpoint(phaseIndex, endpointIndex)}
-                            disabled={phase.endpoints.length <= 1}
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <button type="button" className="btn-secondary" onClick={() => addEndpoint(phaseIndex)}>
-                  + Add parameter
-                </button>
-              </div>
-
-              <div className="page-section nested-section" style={{ marginTop: "0.75rem" }}>
-                <h4>Blood withdrawal & surgery</h4>
-                <p className="field-help">Defaults are &quot;Not applicable&quot; / &quot;None&quot; if unchanged.</p>
-                <div className="form-grid">
-                  <label className="full-width">
-                    Amount of blood to be withdrawn
-                    <input
-                      value={phase.blood_withdrawal_volume ?? ""}
-                      onChange={(e) =>
-                        updatePhase(phaseIndex, { blood_withdrawal_volume: e.target.value })
-                      }
-                      placeholder='e.g. 0.5 ml per draw, or "Not applicable"'
-                    />
-                  </label>
-                  <label className="full-width">
-                    Site of blood withdrawal
-                    <input
-                      value={phase.blood_withdrawal_site ?? ""}
-                      onChange={(e) =>
-                        updatePhase(phaseIndex, { blood_withdrawal_site: e.target.value })
-                      }
-                      placeholder='e.g. Retro-orbital, or "Not applicable"'
-                    />
-                  </label>
-                  <label className="full-width">
-                    Surgical procedure, if any
-                    <textarea
-                      value={phase.surgical_procedure ?? ""}
-                      onChange={(e) =>
-                        updatePhase(phaseIndex, { surgical_procedure: e.target.value })
-                      }
-                      placeholder='e.g. Laparotomy under isoflurane, or "None"'
-                      rows={2}
-                    />
-                  </label>
-                </div>
-              </div>
+              <FormBStudyPlanPhaseFields phaseIndex={phaseIndex} />
             </section>
           ))}
 

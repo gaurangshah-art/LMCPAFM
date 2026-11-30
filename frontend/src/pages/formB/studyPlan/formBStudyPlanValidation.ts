@@ -4,43 +4,118 @@ import type { FormBStudyPlanHazardChoice } from "../../../constants/formBStudyPl
 import type { FormBProjectSpeciesStrain } from "../../../constants/formBProjectSpeciesStrain";
 import { validateStudyGroupSpeciesStrain } from "../../../utils/speciesStrainFields";
 
+export function validateOneStudyPhase(
+  phase: FormBStudyPhaseEntry,
+): string | null {
+  if (!phase.phase_name.trim()) return "Every phase needs a name.";
+  if (!phase.objective?.trim()) return `Phase "${phase.phase_name}" needs an objective.`;
+  if (!phase.planned_start_date) {
+    return `Phase "${phase.phase_name}" needs a planned start date.`;
+  }
+  if (!phase.planned_duration_weeks || phase.planned_duration_weeks <= 0) {
+    return `Phase "${phase.phase_name}" needs a planned duration in weeks.`;
+  }
+  if (!phase.groups.length) return `Phase "${phase.phase_name}" needs at least one group.`;
+
+  if (!phase.endpoints.length) {
+    return `Phase "${phase.phase_name}": add at least one study evaluation parameter.`;
+  }
+  for (const endpoint of phase.endpoints) {
+    if (!endpoint.parameter_name.trim()) {
+      return `Phase "${phase.phase_name}": every evaluation parameter needs a name.`;
+    }
+    if (!endpoint.schedule_detail.trim()) {
+      return `Phase "${phase.phase_name}": enter frequency/timing for "${endpoint.parameter_name}".`;
+    }
+  }
+
+  if (!phase.blood_withdrawal_volume?.trim()) {
+    return `Phase "${phase.phase_name}": enter amount of blood to be withdrawn (or "Not applicable").`;
+  }
+  if (!phase.blood_withdrawal_site?.trim()) {
+    return `Phase "${phase.phase_name}": enter site of blood withdrawal (or "Not applicable").`;
+  }
+  if (!phase.surgical_procedure?.trim()) {
+    return `Phase "${phase.phase_name}": describe any surgical procedure (or "None").`;
+  }
+  return null;
+}
+
+export function studyPlanPhaseIssueIndexes(phases: FormBStudyPhaseEntry[]): number[] {
+  const indexes: number[] = [];
+  phases.forEach((phase, index) => {
+    if (validateOneStudyPhase(phase) !== null) {
+      indexes.push(index);
+    }
+  });
+  return indexes;
+}
+
+export function studyPlanGroupsIssueIndexes(
+  phases: FormBStudyPhaseEntry[],
+  projectSpeciesStrain: FormBProjectSpeciesStrain,
+): number[] {
+  const indexes: number[] = [];
+  for (let phaseIndex = 0; phaseIndex < phases.length; phaseIndex += 1) {
+    const phase = phases[phaseIndex];
+    let phaseHasGroupIssue = false;
+    for (const group of phase.groups) {
+      if (!group.group_name.trim()) {
+        phaseHasGroupIssue = true;
+        break;
+      }
+      if (group.animal_count <= 0) {
+        phaseHasGroupIssue = true;
+        break;
+      }
+      if (!projectSpeciesStrain.enabled) {
+        const speciesStrainError = validateStudyGroupSpeciesStrain(
+          group,
+          `Group "${group.group_name}"`,
+        );
+        if (speciesStrainError) {
+          phaseHasGroupIssue = true;
+          break;
+        }
+      }
+      if (group.role === "treatment" || group.role === "sham") {
+        const dose = group.dosing[0];
+        if (
+          !dose?.agent_name.trim() ||
+          !dose.dose.trim() ||
+          !dose.route.trim() ||
+          !dose.frequency.trim() ||
+          !dose.duration.trim()
+        ) {
+          phaseHasGroupIssue = true;
+          break;
+        }
+      }
+      if (!group.fates.length) {
+        phaseHasGroupIssue = true;
+        break;
+      }
+      const fateTotal = group.fates.reduce((sum, fate) => sum + (fate.count || 0), 0);
+      if (fateTotal !== group.animal_count) {
+        phaseHasGroupIssue = true;
+        break;
+      }
+    }
+    if (phaseHasGroupIssue) {
+      indexes.push(phaseIndex);
+    }
+  }
+  return indexes;
+}
+
 export function validateStudyPlanPhases(
   phases: FormBStudyPhaseEntry[],
   projectSpeciesStrain: FormBProjectSpeciesStrain,
 ): string | null {
   if (!phases.length) return "Add at least one study phase.";
   for (const phase of phases) {
-    if (!phase.phase_name.trim()) return "Every phase needs a name.";
-    if (!phase.objective?.trim()) return `Phase "${phase.phase_name}" needs an objective.`;
-    if (!phase.planned_start_date) {
-      return `Phase "${phase.phase_name}" needs a planned start date.`;
-    }
-    if (!phase.planned_duration_weeks || phase.planned_duration_weeks <= 0) {
-      return `Phase "${phase.phase_name}" needs a planned duration in weeks.`;
-    }
-    if (!phase.groups.length) return `Phase "${phase.phase_name}" needs at least one group.`;
-
-    if (!phase.endpoints.length) {
-      return `Phase "${phase.phase_name}": add at least one study evaluation parameter.`;
-    }
-    for (const endpoint of phase.endpoints) {
-      if (!endpoint.parameter_name.trim()) {
-        return `Phase "${phase.phase_name}": every evaluation parameter needs a name.`;
-      }
-      if (!endpoint.schedule_detail.trim()) {
-        return `Phase "${phase.phase_name}": enter frequency/timing for "${endpoint.parameter_name}".`;
-      }
-    }
-
-    if (!phase.blood_withdrawal_volume?.trim()) {
-      return `Phase "${phase.phase_name}": enter amount of blood to be withdrawn (or "Not applicable").`;
-    }
-    if (!phase.blood_withdrawal_site?.trim()) {
-      return `Phase "${phase.phase_name}": enter site of blood withdrawal (or "Not applicable").`;
-    }
-    if (!phase.surgical_procedure?.trim()) {
-      return `Phase "${phase.phase_name}": describe any surgical procedure (or "None").`;
-    }
+    const phaseError = validateOneStudyPhase(phase);
+    if (phaseError) return phaseError;
   }
 
   if (projectSpeciesStrain.enabled) {

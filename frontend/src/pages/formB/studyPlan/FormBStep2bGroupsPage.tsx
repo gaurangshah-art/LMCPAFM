@@ -1,9 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { FormBProjectSpeciesStrainSection } from "../../../components/formB/FormBProjectSpeciesStrainSection";
 import { FormRequiredLegend } from "../../../components/common/FormRequiredLegend";
 import { WizardActionBar } from "../../../components/common/WizardActionBar";
 import { FormBWizardPageHeader } from "../../../components/formB/FormBWizardPageHeader";
 import { FormBStudyPlanGroupEditor } from "./FormBStudyPlanGroupEditor";
+import { FormBStudyPlanPhaseFields } from "./FormBStudyPlanPhaseFields";
+import {
+  studyPlanGroupsIssueIndexes,
+  studyPlanPhaseIssueIndexes,
+} from "./formBStudyPlanValidation";
 import { studyPlanStepUrl, useFormBStudyPlan } from "./FormBStudyPlanContext";
 
 export function FormBStep2bGroupsPage() {
@@ -17,7 +23,14 @@ export function FormBStep2bGroupsPage() {
     validationError,
     errorMessage,
     showValidationError,
+    clearValidationError,
     phases,
+    projectSpeciesStrain,
+    handleProjectSpeciesStrainChange,
+    speciesOptions,
+    ensureStrainsLoaded,
+    strainsForSpecies,
+    strainsLoading,
     addGroup,
     validateGroups,
     validatePhases,
@@ -29,6 +42,12 @@ export function FormBStep2bGroupsPage() {
   const initialIndex = Number.isFinite(phaseParam) && phaseParam > 0 ? phaseParam - 1 : 0;
   const [activePhaseIndex, setActivePhaseIndex] = useState(() =>
     Math.min(initialIndex, Math.max(phases.length - 1, 0)),
+  );
+
+  const phaseIssueIndexes = useMemo(() => studyPlanPhaseIssueIndexes(phases), [phases]);
+  const groupIssueIndexes = useMemo(
+    () => studyPlanGroupsIssueIndexes(phases, projectSpeciesStrain),
+    [phases, projectSpeciesStrain],
   );
 
   useEffect(() => {
@@ -49,25 +68,55 @@ export function FormBStep2bGroupsPage() {
   const activePhase = phases[activePhaseIndex];
 
   async function continueToRationale() {
+    clearValidationError();
+    saveDraftNow();
+
     const phaseError = validatePhases();
     if (phaseError) {
+      const target = phaseIssueIndexes[0] ?? 0;
+      setActivePhaseIndex(target);
+      const tabsNeedingWork = phaseIssueIndexes.map((i) => phases[i]?.phase_name || `Phase ${i + 1}`);
       showValidationError(
-        `${phaseError} Use “Back to plan” to complete phase details (dates, parameters, surgery fields).`,
+        [
+          phaseError,
+          tabsNeedingWork.length > 1
+            ? `Also check tabs: ${tabsNeedingWork.join(", ")}.`
+            : "Complete the Phase details section on this tab.",
+        ].join(" "),
       );
+      window.requestAnimationFrame(() => {
+        document.getElementById("formb-phase-details")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
       return;
     }
+
     const groupError = validateGroups();
     if (groupError) {
+      const target = groupIssueIndexes[0] ?? activePhaseIndex;
+      setActivePhaseIndex(target);
       showValidationError(groupError);
       return;
     }
-    saveDraftNow();
+
     const progress = await trySaveProgress({ requireRationale: false, validate: "complete" });
     if (!progress.saved && progress.message) {
       showValidationError(progress.message);
       return;
     }
     navigate(studyPlanStepUrl("rationale", formBId));
+  }
+
+  function phaseTabLabel(index: number): string {
+    const phase = phases[index];
+    const name = phase?.phase_name?.trim() || `Phase ${index + 1}`;
+    const needsPhase = phaseIssueIndexes.includes(index);
+    const needsGroups = groupIssueIndexes.includes(index);
+    if (needsPhase) return `${name} — needs phase details`;
+    if (needsGroups) return `${name} — check groups`;
+    return `${name} (${phase?.groups.length ?? 0} groups)`;
   }
 
   return (
@@ -77,7 +126,7 @@ export function FormBStep2bGroupsPage() {
         formBId={formBId}
         submitted={submitted}
         title="Form B – Step 2b (2 of 3): Study groups"
-        subtitle="Define experimental groups one phase at a time. Your work is kept in this browser if you leave and return."
+        subtitle="For each tab: complete Phase details, then groups. Tabs marked “needs phase details” must be fixed before you continue."
       />
 
       <FormRequiredLegend />
@@ -86,6 +135,15 @@ export function FormBStep2bGroupsPage() {
 
       {formBId && activePhase && (
         <>
+          <FormBProjectSpeciesStrainSection
+            value={projectSpeciesStrain}
+            speciesOptions={speciesOptions}
+            ensureStrainsLoaded={ensureStrainsLoaded}
+            strainsForSpecies={strainsForSpecies}
+            strainsLoading={strainsLoading}
+            onChange={handleProjectSpeciesStrainChange}
+          />
+
           <div className="quick-nav-grid dashboard-quick-actions" role="tablist" aria-label="Study phases">
             {phases.map((phase, index) => (
               <button
@@ -93,10 +151,18 @@ export function FormBStep2bGroupsPage() {
                 type="button"
                 role="tab"
                 aria-selected={index === activePhaseIndex}
-                className={index === activePhaseIndex ? "btn" : "btn btn-secondary"}
+                className={
+                  index === activePhaseIndex
+                    ? "btn"
+                    : `btn btn-secondary${
+                        phaseIssueIndexes.includes(index) || groupIssueIndexes.includes(index)
+                          ? " study-plan-tab--attention"
+                          : ""
+                      }`
+                }
                 onClick={() => setActivePhaseIndex(index)}
               >
-                Phase {phase.sequence_order}: {phase.groups.length} group(s)
+                {phaseTabLabel(index)}
               </button>
             ))}
           </div>
@@ -109,6 +175,11 @@ export function FormBStep2bGroupsPage() {
               Phase total: {activePhase.animal_cap} animals across {activePhase.groups.length}{" "}
               group(s).
             </p>
+
+            <FormBStudyPlanPhaseFields
+              phaseIndex={activePhaseIndex}
+              sectionId="formb-phase-details"
+            />
 
             {activePhase.groups.map((group, groupIndex) => (
               <FormBStudyPlanGroupEditor

@@ -1124,6 +1124,12 @@ input[type="number"] {
   font-weight: 600;
 }
 
+.btn.study-plan-tab--attention,
+.btn.btn-secondary.study-plan-tab--attention {
+  border-color: #f59e0b;
+  box-shadow: inset 0 0 0 1px #f59e0b;
+}
+
 .checkbox-group {
   border: 1px solid var(--border, #dbe3ee);
   border-radius: 8px;
