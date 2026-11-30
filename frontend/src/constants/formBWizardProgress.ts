@@ -120,8 +120,7 @@ export function isWizardStepSaved(
     case "step2b": {
       if (!payload || typeof payload !== "object") return false;
       const row = payload as Record<string, unknown>;
-      if (row.completed === true) return true;
-      return Boolean(String(row.design_rationale ?? "").trim());
+      return row.completed === true;
     }
     case "step3":
       return Array.isArray((payload as Record<string, unknown> | null)?.requirements);

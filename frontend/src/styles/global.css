@@ -1130,6 +1130,33 @@ input[type="number"] {
   box-shadow: inset 0 0 0 1px #f59e0b;
 }
 
+.form-b-submit-checklist__list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.form-b-submit-checklist__row {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+}
+
+.form-b-submit-checklist__row--ok .form-b-submit-checklist__status {
+  color: #027a48;
+}
+
+.form-b-submit-checklist__row--pending .form-b-submit-checklist__status {
+  color: #9a6700;
+}
+
+.form-b-submit-checklist__fix-link {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
 .checkbox-group {
   border: 1px solid var(--border, #dbe3ee);
   border-radius: 8px;

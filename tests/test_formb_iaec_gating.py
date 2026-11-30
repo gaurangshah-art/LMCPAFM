@@ -73,6 +73,22 @@ def _complete_wizard(client, headers, form_b_id):
             assert plan_res.status_code == 200, plan_res.text
 
 
+def test_submit_checklist_reports_pending_items(client, monkeypatch):
+    suffix = uuid4().hex[:8]
+    headers, form_b_id = _register_investigator(client, monkeypatch, suffix)
+    upload_required_form_b_attachments(client, headers, form_b_id)
+    client.post("/formb/step-2", json=step2_body(form_b_id), headers=headers)
+
+    res = client.get(f"/formb/{form_b_id}/submit-checklist", headers=headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ready"] is False
+    assert body["pending_count"] >= 1
+    ids = {item["id"] for item in body["items"]}
+    assert "study_plan" in ids
+    assert "admin_faculty_link" in ids
+
+
 def test_iaec_cannot_assign_meeting_to_unsubmitted_form_b(client, iaec_auth_headers, monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "")
     suffix = uuid4().hex[:8]

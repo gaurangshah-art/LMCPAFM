@@ -520,6 +520,21 @@ class FormBReviewRead(BaseModel):
     step7: Optional[dict] = None
 
 
+class FormBSubmitChecklistItemRead(BaseModel):
+    id: str
+    label: str
+    ok: bool
+    detail: str = ""
+    fix_route: str
+
+
+class FormBSubmitChecklistRead(BaseModel):
+    form_b_id: int
+    ready: bool
+    pending_count: int
+    items: list[FormBSubmitChecklistItemRead]
+
+
 class FormBInvitationSendRead(BaseModel):
     ok: bool = True
     sent_to: str

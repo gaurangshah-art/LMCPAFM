@@ -219,7 +219,7 @@ export function FormBStep2() {
         formBId={formBId}
         submitted={submitted}
         title="Form B – Step 2"
-        subtitle="Section II: Project protocol details."
+        subtitle="Project details, funding upload, and faculty links. Link your guide by email before submit — see Review for the full checklist."
       />
 
       {restoreOffer ? (

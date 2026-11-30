@@ -195,7 +195,7 @@ Use the same screens as faculty (`Form B` Steps **1–7**). Below is **student-o
 | Endpoints | What is measured and when | Empty endpoints |
 | Fates | Sacrifice/euthanasia/etc. — **counts must sum to group size** | Fate totals ≠ animal count |
 
-Use **Preview Annexure PDF** before leaving Step 2b.
+Use **Preview Annexure PDF** before leaving Step 2b. On **Review and submit**, use the **checklist** (green ticks) — fix each “Go fix” link before **Submit to IAEC**.
 
 ---
 

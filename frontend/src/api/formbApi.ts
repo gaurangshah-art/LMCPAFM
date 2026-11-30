@@ -289,6 +289,26 @@ export interface FormBReviewData {
   step7?: Record<string, unknown> | null;
 }
 
+export interface FormBSubmitChecklistItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  fix_route: string;
+}
+
+export interface FormBSubmitChecklistData {
+  form_b_id: number;
+  ready: boolean;
+  pending_count: number;
+  items: FormBSubmitChecklistItem[];
+}
+
+export async function getFormBSubmitChecklist(formBId: number): Promise<FormBSubmitChecklistData> {
+  const { data } = await apiClient.get<FormBSubmitChecklistData>(`/formb/${formBId}/submit-checklist`);
+  return data;
+}
+
 export interface FormBGroupDosingEntry {
   agent_name: string;
   dose: string;

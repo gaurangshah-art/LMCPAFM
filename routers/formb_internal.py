@@ -11,6 +11,7 @@ from crud.formb_attachments import (
 )
 from crud.formb_internal import get_formb_by_protocol, update_formb
 from crud.formb_copy import copy_form_b, list_form_b_copy_sources
+from crud.formb_submit_checklist import build_form_b_submit_checklist
 from crud.formb_wizard import (
     build_form_b_step1_autofill,
     get_form_b_review,
@@ -39,6 +40,7 @@ from schemas.schemas_formb import (
     InvestigatorUserSearchResult,
     FormBRead,
     FormBReviewRead,
+    FormBSubmitChecklistRead,
     FormBCopyRequest,
     FormBCopyResultRead,
     FormBCopySourceRead,
@@ -234,6 +236,18 @@ def read_form_b_review(
 ):
     try:
         return get_form_b_review(db, current_user, form_b_id)
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{form_b_id}/submit-checklist", response_model=FormBSubmitChecklistRead)
+def read_form_b_submit_checklist(
+    form_b_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_investigator),
+):
+    try:
+        return build_form_b_submit_checklist(db, current_user, form_b_id)
     except CRUDValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

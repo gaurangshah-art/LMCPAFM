@@ -84,7 +84,7 @@ function InvestigatorLinkCell({
       <input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search name or email"
+        placeholder="Guide's @lmcp.ac.in email or name"
         disabled={linking}
       />
       {searching ? <small>Searching...</small> : null}
@@ -170,15 +170,28 @@ export function FormBInvestigatorsSection({ formBId }: FormBInvestigatorsSection
     }
   }
 
+  const linkedFaculty = investigators.filter((row) => row.user_id != null);
+  const needsLinkHelp = investigators.some((row) => !row.user_id);
+
   return (
     <section className="dashboard-section">
-      <h3>Project Investigators</h3>
-      <p>
-        Add co-investigators, LMCP Pharmacology faculty, student contributors, or external
-        collaborators. Link each person to their LMCPAFM account so they can edit the draft. Every
-        Form B must include at least one linked <strong>LMCP Pharmacology faculty</strong> member
-        (administrator-created account) before IAEC submission.
-      </p>
+      <h3>Project investigators (required for submit)</h3>
+      <div className="summary-card form-b-investigator-help" style={{ marginBottom: "1rem" }}>
+        <p>
+          <strong>For students:</strong> ask your guide for their <strong>LMCP login email</strong>.
+          Add them below, then type that email in <strong>LMCP account</strong> and click{" "}
+          <strong>Link</strong>. A typed name alone does not count.
+        </p>
+        <p className="field-help" style={{ marginBottom: 0 }}>
+          Before submit you also need a <strong>certified</strong> animal-handling faculty member
+          linked the same way. The Review page shows a full checklist when all steps are done.
+        </p>
+      </div>
+      {needsLinkHelp && linkedFaculty.length > 0 ? (
+        <p className="field-help">
+          {linkedFaculty.length} linked, but some rows still need an email link.
+        </p>
+      ) : null}
 
       {errorMessage ? <p className="error-text">{errorMessage}</p> : null}
 
