@@ -19,12 +19,21 @@ from database.lmcpafm_models import (
     Strain,
 )
 from models.user import User
+from pydantic import ValidationError
 from schemas.schemas_formb_study_plan import (
     FATE_TYPES,
     GROUP_ROLES,
     SCHEDULE_TYPES,
     STUDY_PHASE_CODES,
+    FormBStudyPlanAnimalRationale,
+    FormBStudyPlanDraftSave,
     FormBStudyPlanSave,
+)
+from utils.institution import (
+    get_animal_housing_location,
+    get_cpcsea_registration_number,
+    get_establishment_address,
+    get_establishment_name,
 )
 
 STEP2B_KEY = "step2b"
@@ -483,6 +492,62 @@ def validate_study_plan_payload(db: Session, form_b_id: int, payload: FormBStudy
             )
 
 
+def _placeholder_animal_rationale_for_draft(total_animals: int) -> FormBStudyPlanAnimalRationale:
+    pending = "Complete on Step 2b — Animal justification (next page after Study groups)."
+    count = max(total_animals, 1)
+    return FormBStudyPlanAnimalRationale(
+        why_animal_necessary=pending,
+        in_vitro_study_details=pending,
+        why_species_selected=pending,
+        why_number_essential=pending,
+        similar_experiments_in_establishment="No",
+        justify_new_experiment="",
+        similar_experiments_elsewhere="No",
+        animal_source=get_animal_housing_location(),
+        days_housed=1,
+        number_justification=pending,
+        year_wise_breakup=[{"year": "Year 1", "count": count}],
+        breeder_name=get_establishment_name(),
+        breeder_address=get_establishment_address(),
+        breeder_registration_number=get_cpcsea_registration_number(),
+    )
+
+
+def _is_placeholder_animal_rationale(rationale: FormBStudyPlanAnimalRationale) -> bool:
+    return rationale.why_animal_necessary.strip().startswith("Complete on Step 2b")
+
+
+def _coerce_saved_animal_rationale(raw: object) -> FormBStudyPlanAnimalRationale | None:
+    if not raw or not isinstance(raw, dict):
+        return None
+    try:
+        return FormBStudyPlanAnimalRationale.model_validate(raw)
+    except ValidationError:
+        return None
+
+
+def build_study_plan_save_for_draft(db: Session, draft: FormBStudyPlanDraftSave) -> FormBStudyPlanSave:
+    total_animals = sum(phase.animal_cap for phase in draft.phases)
+    rationale = draft.animal_rationale
+    if rationale is None:
+        form_b = db.query(FormB).filter(FormB.id == draft.form_b_id).first()
+        step2b = (form_b.application_data or {}).get(STEP2B_KEY) if form_b else {}
+        rationale = _coerce_saved_animal_rationale(
+            step2b.get("animal_rationale") if isinstance(step2b, dict) else None,
+        )
+    if rationale is None:
+        rationale = _placeholder_animal_rationale_for_draft(total_animals)
+
+    return FormBStudyPlanSave(
+        form_b_id=draft.form_b_id,
+        design_rationale=(draft.design_rationale or "").strip() or "Preclinical study plan",
+        phases=draft.phases,
+        animal_rationale=rationale,
+        project_species_strain=draft.project_species_strain,
+        hazard_profile=draft.hazard_profile,
+    )
+
+
 def _delete_existing_phases(db: Session, form_b_id: int) -> None:
     existing = (
         db.query(FormBStudyPhase)
@@ -593,12 +658,18 @@ def save_study_plan(db: Session, user: User, payload: FormBStudyPlanSave, *, dra
             phase.depends_on_phase_id = depends_on.id
 
     application_data = dict(form_b.application_data or {})
+    animal_rationale_data = payload.animal_rationale.model_dump()
+    if draft and _is_placeholder_animal_rationale(payload.animal_rationale):
+        prior = ((form_b.application_data or {}).get(STEP2B_KEY) or {}).get("animal_rationale")
+        if prior:
+            animal_rationale_data = prior
+
     step2b_payload = {
         "completed": not draft,
         "design_rationale": (payload.design_rationale or "").strip(),
         "phase_count": len(payload.phases),
         "total_animals": sum(phase.animal_cap for phase in payload.phases),
-        "animal_rationale": payload.animal_rationale.model_dump(),
+        "animal_rationale": animal_rationale_data,
         "phase_procedures": _extract_phase_procedures(payload.phases),
     }
     if payload.project_species_strain is not None:

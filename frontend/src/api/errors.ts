@@ -33,7 +33,14 @@ export function getApiErrorMessage(error: unknown): string {
         })
         .filter(Boolean);
       if (messages.length) {
-        return messages.join(" ");
+        const joined = messages.join(" ");
+        if (joined.includes("animal_rationale")) {
+          return (
+            "Animal justification is filled on Step 2b page 3 (after Study groups), not on the Study plan page. " +
+            "If you see this while clicking Continue to study groups, refresh the page after a site update or contact the coordinator."
+          );
+        }
+        return joined;
       }
     }
 

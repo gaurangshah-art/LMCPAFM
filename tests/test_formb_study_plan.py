@@ -35,6 +35,39 @@ def _register_and_login(client, monkeypatch):
     return headers, payload
 
 
+def test_draft_study_plan_save_without_animal_rationale(client, monkeypatch):
+    headers, payload = _register_and_login(client, monkeypatch)
+    start_res = client.post("/formb/start", headers=headers)
+    form_b_id = start_res.json()["id"]
+    client.post("/formb/step-1", json=step1_body(form_b_id, payload), headers=headers)
+    client.post("/formb/step-2", json=step2_body(form_b_id), headers=headers)
+
+    suffix = uuid4().hex[:4]
+    with SessionLocal() as db:
+        species = Species(name=f"MouseDraft-{suffix}")
+        db.add(species)
+        db.flush()
+        strain = Strain(name=f"WistarDraft-{suffix}", species_id=species.id)
+        db.add(strain)
+        db.commit()
+        species_id = species.id
+        strain_id = strain.id
+
+    full = study_plan_body(form_b_id, species_id=species_id, strain_id=strain_id)
+    full.pop("animal_rationale", None)
+
+    save_res = client.put(
+        f"/formb/{form_b_id}/study-plan?draft=true",
+        json=full,
+        headers=headers,
+    )
+    assert save_res.status_code == 200, save_res.text
+    body = save_res.json()
+    assert body["phase_count"] >= 1
+    read_res = client.get(f"/formb/{form_b_id}/study-plan", headers=headers)
+    assert read_res.json()["phases"][0]["objective"]
+
+
 def test_form_b_study_plan_save_and_annexure_pdf(client, monkeypatch):
     headers, payload = _register_and_login(client, monkeypatch)
     start_res = client.post("/formb/start", headers=headers)

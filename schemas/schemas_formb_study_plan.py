@@ -183,6 +183,24 @@ class FormBStudyPlanSave(BaseModel):
         return self
 
 
+class FormBStudyPlanDraftSave(BaseModel):
+    """Step 2b progress save — animal justification may be filled on a later wizard page."""
+
+    form_b_id: int
+    design_rationale: str = Field("Preclinical study plan", min_length=1, max_length=5000)
+    phases: list[FormBStudyPhaseEntry] = Field(..., min_length=1)
+    animal_rationale: FormBStudyPlanAnimalRationale | None = None
+    project_species_strain: FormBProjectSpeciesStrain | None = None
+    hazard_profile: FormBStudyPlanHazardProfile | None = None
+
+    @model_validator(mode="after")
+    def validate_unique_phase_order(self):
+        orders = [phase.sequence_order for phase in self.phases]
+        if len(orders) != len(set(orders)):
+            raise ValueError("Each study phase must have a unique sequence order.")
+        return self
+
+
 class FormBStudyPlanRead(BaseModel):
     form_b_id: int
     design_rationale: str = ""

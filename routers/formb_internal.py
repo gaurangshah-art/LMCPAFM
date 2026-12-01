@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from crud.exceptions import CRUDNotFoundError, CRUDValidationError
@@ -20,7 +21,7 @@ from crud.formb_wizard import (
     start_form_b,
     submit_form_b,
 )
-from crud.formb_study_plan import get_study_plan, save_study_plan
+from crud.formb_study_plan import build_study_plan_save_for_draft, get_study_plan, save_study_plan
 from database.database import get_db
 from crud.formb_investigator import (
     add_form_b_investigator,
@@ -55,7 +56,11 @@ from schemas.schemas_formb import (
     FormBStep7Save,
     FormBSubmitRequest,
 )
-from schemas.schemas_formb_study_plan import FormBStudyPlanRead, FormBStudyPlanSave
+from schemas.schemas_formb_study_plan import (
+    FormBStudyPlanDraftSave,
+    FormBStudyPlanRead,
+    FormBStudyPlanSave,
+)
 
 router = APIRouter(prefix="/formb", tags=["Form-B Internal"])
 
@@ -146,17 +151,25 @@ def read_form_b_study_plan(
 
 
 @router.put("/{form_b_id}/study-plan", response_model=FormBStudyPlanRead)
-def save_form_b_study_plan(
+async def save_form_b_study_plan(
     form_b_id: int,
-    payload: FormBStudyPlanSave,
+    request: Request,
     draft: bool = Query(False, description="Save Step 2b progress without full validation"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_investigator),
 ):
-    if payload.form_b_id != form_b_id:
+    body = await request.json()
+    if body.get("form_b_id") != form_b_id:
         raise HTTPException(status_code=400, detail="Form B ID mismatch.")
     try:
-        return save_study_plan(db, current_user, payload, draft=draft)
+        if draft:
+            draft_payload = FormBStudyPlanDraftSave.model_validate(body)
+            payload = build_study_plan_save_for_draft(db, draft_payload)
+            return save_study_plan(db, current_user, payload, draft=True)
+        payload = FormBStudyPlanSave.model_validate(body)
+        return save_study_plan(db, current_user, payload, draft=False)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()) from exc
     except CRUDValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
