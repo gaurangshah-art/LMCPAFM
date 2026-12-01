@@ -390,7 +390,7 @@ export interface FormBStudyPlanPayload {
   form_b_id: number;
   design_rationale: string;
   phases: FormBStudyPhaseEntry[];
-  animal_rationale: Record<string, unknown>;
+  animal_rationale?: Record<string, unknown>;
   project_species_strain?: FormBProjectSpeciesStrainPayload | null;
   hazard_profile?: FormBStudyPlanHazardProfilePayload | null;
 }

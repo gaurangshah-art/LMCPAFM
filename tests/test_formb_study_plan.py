@@ -35,6 +35,51 @@ def _register_and_login(client, monkeypatch):
     return headers, payload
 
 
+def test_draft_study_plan_save_ignores_empty_animal_rationale_payload(client, monkeypatch):
+    """Frontend used to send empty animal_rationale on draft save — must not 422."""
+    headers, payload = _register_and_login(client, monkeypatch)
+    start_res = client.post("/formb/start", headers=headers)
+    form_b_id = start_res.json()["id"]
+    client.post("/formb/step-1", json=step1_body(form_b_id, payload), headers=headers)
+    client.post("/formb/step-2", json=step2_body(form_b_id), headers=headers)
+
+    suffix = uuid4().hex[:4]
+    with SessionLocal() as db:
+        species = Species(name=f"MouseEmptyRat-{suffix}")
+        db.add(species)
+        db.flush()
+        strain = Strain(name=f"WistarEmptyRat-{suffix}", species_id=species.id)
+        db.add(strain)
+        db.commit()
+        species_id = species.id
+        strain_id = strain.id
+
+    full = study_plan_body(form_b_id, species_id=species_id, strain_id=strain_id)
+    full["animal_rationale"] = {
+        "why_animal_necessary": "",
+        "in_vitro_study_details": "",
+        "why_species_selected": "",
+        "why_number_essential": "",
+        "similar_experiments_in_establishment": "",
+        "justify_new_experiment": "",
+        "similar_experiments_elsewhere": "",
+        "animal_source": "",
+        "days_housed": 0,
+        "number_justification": "",
+        "year_wise_breakup": [{"year": "", "count": 0}],
+        "breeder_name": "",
+        "breeder_address": "",
+        "breeder_registration_number": "",
+    }
+
+    save_res = client.put(
+        f"/formb/{form_b_id}/study-plan?draft=true",
+        json=full,
+        headers=headers,
+    )
+    assert save_res.status_code == 200, save_res.text
+
+
 def test_draft_study_plan_save_without_animal_rationale(client, monkeypatch):
     headers, payload = _register_and_login(client, monkeypatch)
     start_res = client.post("/formb/start", headers=headers)

@@ -13,6 +13,7 @@ import {
   getFormBStudyPlan,
   previewStudyPlanAnnexurePdf,
   saveFormBStudyPlan,
+  type FormBStudyPlanPayload,
   type FormBGroupEndpointEntry,
   type FormBGroupFateEntry,
   type FormBStudyGroupEntry,
@@ -496,17 +497,20 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
     [specialHazards],
   );
 
-  function buildStudyPlanSavePayload() {
+  function buildStudyPlanSavePayload(options?: { draft?: boolean }) {
     const syncedPhases = applyProjectSpeciesStrainToPhases(phases, projectSpeciesStrain);
     const payloadPhases = buildStudyPlanPayloadPhases(syncedPhases, syncPhaseCap);
-    return {
+    const payload: FormBStudyPlanPayload = {
       form_b_id: formBId!,
       design_rationale: designRationale.trim() || "Preclinical study plan",
       phases: payloadPhases,
-      animal_rationale: serializeAnimalRationale(animalRationale),
       project_species_strain: serializeProjectSpeciesStrain(projectSpeciesStrain),
       hazard_profile: serializeStudyPlanHazardProfile(specialHazards),
     };
+    if (!options?.draft) {
+      payload.animal_rationale = serializeAnimalRationale(animalRationale);
+    }
+    return payload;
   }
 
   async function savePhaseProgressToServer(): Promise<{ ok: boolean; message?: string }> {
@@ -518,7 +522,7 @@ function FormBStudyPlanProviderInner({ children }: { children: ReactNode }) {
       return { ok: false, message: planError };
     }
     try {
-      await saveFormBStudyPlan(buildStudyPlanSavePayload(), { draft: true });
+      await saveFormBStudyPlan(buildStudyPlanSavePayload({ draft: true }), { draft: true });
       setStudyPlanServerSaveHint("Study plan saved to the server.");
       return { ok: true };
     } catch (error) {

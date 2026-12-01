@@ -193,6 +193,16 @@ class FormBStudyPlanDraftSave(BaseModel):
     project_species_strain: FormBProjectSpeciesStrain | None = None
     hazard_profile: FormBStudyPlanHazardProfile | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_incomplete_animal_rationale(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        rat = data.get("animal_rationale")
+        if isinstance(rat, dict) and not str(rat.get("why_animal_necessary") or "").strip():
+            data = {**data, "animal_rationale": None}
+        return data
+
     @model_validator(mode="after")
     def validate_unique_phase_order(self):
         orders = [phase.sequence_order for phase in self.phases]
