@@ -34,7 +34,6 @@ export function FormBStep2bGroupsPage() {
     addGroup,
     validateGroups,
     validatePhases,
-    trySaveProgress,
     savePhaseProgressToServer,
     saveDraftNow,
   } = useFormBStudyPlan();
@@ -93,12 +92,6 @@ export function FormBStep2bGroupsPage() {
       return;
     }
 
-    const progressSave = await savePhaseProgressToServer();
-    if (!progressSave.ok) {
-      showValidationError(progressSave.message ?? "Could not save study plan.");
-      return;
-    }
-
     const groupError = validateGroups();
     if (groupError) {
       const target = groupIssueIndexes[0] ?? activePhaseIndex;
@@ -107,12 +100,8 @@ export function FormBStep2bGroupsPage() {
       return;
     }
 
-    const progress = await trySaveProgress({ requireRationale: false, validate: "complete" });
-    if (!progress.saved && progress.message) {
-      showValidationError(progress.message);
-      return;
-    }
     navigate(studyPlanStepUrl("rationale", formBId));
+    void savePhaseProgressToServer();
   }
 
   function phaseTabLabel(index: number): string {

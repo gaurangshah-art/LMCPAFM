@@ -41,12 +41,8 @@ export function FormBStep2bPlanPage() {
       return;
     }
     saveDraftNow();
-    const saved = await savePhaseProgressToServer();
-    if (!saved.ok) {
-      showValidationError(saved.message ?? "Could not save study plan.");
-      return;
-    }
     navigate(studyPlanStepUrl("groups", formBId));
+    void savePhaseProgressToServer();
   }
 
   return (
