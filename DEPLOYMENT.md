@@ -152,6 +152,24 @@ docker run --rm -p 8000:8000 --env-file .env lmcpafm-backend
 
 The container startup script (`scripts/docker_entrypoint.sh`) runs `alembic upgrade head` before starting Uvicorn. The Docker healthcheck allows up to **120s** for migrations on first boot.
 
+### Staging release (one command on the VM)
+
+After merging fixes to the branch you deploy from (recommended: `main`):
+
+```bash
+cd /opt/lmcpafm
+git pull
+bash scripts/deploy_staging.sh
+```
+
+Until `cursor/iaec-add-num-71772` is merged into `main`, deploy explicitly:
+
+```bash
+DEPLOY_BRANCH=cursor/iaec-add-num-71772 bash scripts/deploy_staging.sh
+```
+
+Do **not** use `DEPLOY_NO_CACHE=1` routinely (10–20 min `npm ci`). Use it only if students still see an old UI after a normal deploy.
+
 ### If `backend` is unhealthy on staging
 
 1. **Pull latest code** on the VM (`git pull`) so Alembic has a single head (`c9d0e1f2a3b4` after `d1e2f3a4b5c6`).
