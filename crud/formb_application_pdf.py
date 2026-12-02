@@ -12,6 +12,8 @@ from database.lmcpafm_models import (
     FormBInvestigator,
     IAECProject,
 )
+from models.investigator_profile import InvestigatorProfile
+from models.user import User
 from utils.date_format import format_display_date
 from utils.pdf_branding import BrandedPDF, _safe_text
 
@@ -328,6 +330,106 @@ def _format_requirement_row(req: dict) -> list[str]:
     ]
 
 
+def _is_verified_lmcp_faculty(user: User | None, profile: InvestigatorProfile | None) -> bool:
+    if user is None or not user.status:
+        return False
+    if user.admin_provisioned or user.is_certified_animal_handler:
+        return True
+    if profile is not None and profile.is_lmcp_faculty and not profile.is_self_registered_scholar:
+        return True
+    return False
+
+
+def load_linked_lmcp_faculty_for_form_b(db: Session, form_b_id: int) -> list[dict]:
+    """Return verified LMCP faculty investigators linked to this Form B (for PDF display)."""
+    investigators = (
+        db.query(FormBInvestigator)
+        .filter(FormBInvestigator.form_b_id == form_b_id)
+        .order_by(FormBInvestigator.id.asc())
+        .all()
+    )
+    user_ids = {row.user_id for row in investigators if row.user_id is not None}
+    users_by_id = (
+        {
+            u.id: u
+            for u in db.query(User).filter(User.id.in_(user_ids)).all()
+        }
+        if user_ids
+        else {}
+    )
+    profiles_by_id = (
+        {
+            p.user_id: p
+            for p in db.query(InvestigatorProfile)
+            .filter(InvestigatorProfile.user_id.in_(user_ids))
+            .all()
+        }
+        if user_ids
+        else {}
+    )
+
+    faculty: list[dict] = []
+    seen_keys: set[tuple[str, int | str]] = set()
+    for row in investigators:
+        linked_user = users_by_id.get(row.user_id) if row.user_id is not None else None
+        profile = profiles_by_id.get(row.user_id) if row.user_id is not None else None
+        if linked_user is not None:
+            if not _is_verified_lmcp_faculty(linked_user, profile):
+                continue
+            dedupe_key: tuple[str, int | str] = ("user", linked_user.id)
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            faculty.append(
+                {
+                    "row_id": row.id,
+                    "user_id": linked_user.id,
+                    "name": (linked_user.name or row.name or "").strip(),
+                    "designation": (profile.designation or "").strip() if profile else "",
+                    "department": (profile.department or "").strip() if profile else "",
+                    "email": (
+                        (profile.institutional_email or "").strip() if profile else ""
+                    )
+                    or (linked_user.email or "").strip(),
+                    "qualification": (profile.qualification or "").strip() if profile else "",
+                    "certified": bool(linked_user.is_certified_animal_handler),
+                    "role": row.project_role,
+                }
+            )
+        elif (row.investigator_type or "").strip().lower() == "faculty" and (row.name or "").strip():
+            norm_name = row.name.strip().casefold()
+            dedupe_key = ("name", norm_name)
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            faculty.append(
+                {
+                    "row_id": row.id,
+                    "user_id": None,
+                    "name": row.name.strip(),
+                    "designation": "",
+                    "department": "",
+                    "email": "",
+                    "qualification": "",
+                    "certified": False,
+                    "role": row.project_role,
+                }
+            )
+    return faculty
+
+
+def format_faculty_guide_summary(entry: dict) -> str:
+    parts = [entry.get("name") or "-"]
+    meta = [item for item in (entry.get("designation"), entry.get("department")) if item]
+    if meta:
+        parts.append(f"({', '.join(meta)})")
+    if entry.get("email"):
+        parts.append(f"- {entry['email']}")
+    if entry.get("certified"):
+        parts.append("[Certified Animal Handler]")
+    return " ".join(parts)
+
+
 def _load_application_context(db: Session, project_id: int) -> dict:
     project = db.query(IAECProject).filter(IAECProject.id == project_id).first()
     if project is None:
@@ -353,8 +455,17 @@ def _load_application_context(db: Session, project_id: int) -> dict:
         .order_by(FormBInvestigator.id.asc())
         .all()
     )
+    faculty_guides = load_linked_lmcp_faculty_for_form_b(db, form_b.id)
+    faculty_row_ids = {item["row_id"] for item in faculty_guides if item.get("row_id") is not None}
+    faculty_user_ids = {item["user_id"] for item in faculty_guides if item.get("user_id") is not None}
     co_investigators = [
-        {"name": row.name, "role": row.project_role, "type": row.investigator_type or "-"}
+        {
+            "row_id": row.id,
+            "name": row.name,
+            "role": row.project_role,
+            "type": row.investigator_type or "-",
+            "user_id": row.user_id,
+        }
         for row in investigators
         if (row.project_role or "").strip().lower()
         not in {"principal_investigator", "principal investigator"}
@@ -377,6 +488,9 @@ def _load_application_context(db: Session, project_id: int) -> dict:
         "step5": step5,
         "step6": step6,
         "step7": step7,
+        "faculty_guides": faculty_guides,
+        "faculty_row_ids": faculty_row_ids,
+        "faculty_user_ids": faculty_user_ids,
         "co_investigators": co_investigators,
         "study_plan": study_plan,
     }
@@ -436,6 +550,12 @@ def _render_section_i(pdf: _FormBPDF, ctx: dict) -> None:
         "Name and Designation of Investigator",
         f"{_d(step1.get('principal_investigator'))}, {_d(step1.get('designation'))}",
     )
+    if ctx.get("faculty_guides"):
+        _write_form_labeled_answer(
+            pdf,
+            "LMCP Faculty Guide / Supervisor",
+            "; ".join(format_faculty_guide_summary(item) for item in ctx["faculty_guides"]),
+        )
     _write_form_labeled_answer(
         pdf,
         "Date",
@@ -481,9 +601,24 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
         "Principal Investigator / Research Guide / Advisor:",
         pi_lines,
     )
-    if ctx["co_investigators"]:
+    if ctx.get("faculty_guides"):
+        _write_form_question(
+            pdf,
+            "LMCP Faculty Guide / Certified Supervisor(s):",
+            indent=FORM_B_SUBQUESTION_INDENT_MM,
+        )
+        for guide in ctx["faculty_guides"]:
+            _write_form_answer(pdf, format_faculty_guide_summary(guide))
+
+    remaining_co = [
+        row
+        for row in ctx["co_investigators"]
+        if row.get("row_id") not in (ctx.get("faculty_row_ids") or set())
+        and (row.get("user_id") is None or row.get("user_id") not in (ctx.get("faculty_user_ids") or set()))
+    ]
+    if remaining_co:
         co_lines = [
-            f"- {row['name']} ({row['role']}, {row['type']})" for row in ctx["co_investigators"]
+            f"- {row['name']} ({row['role']}, {row['type']})" for row in remaining_co
         ]
         _write_form_question(pdf, "Co-investigators / co-guides:", indent=FORM_B_SUBQUESTION_INDENT_MM)
         for line in co_lines:
@@ -717,6 +852,12 @@ def _render_declarations(pdf: _FormBPDF, ctx: dict) -> None:
     pdf.ln(2)
     _write_form_question(pdf, "Signature")
     _write_form_labeled_answer(pdf, "Name of Investigator", _d(step7.get("declaration_signature_name")))
+    if ctx.get("faculty_guides"):
+        _write_form_labeled_answer(
+            pdf,
+            "LMCP Faculty Guide / Supervisor",
+            "; ".join(format_faculty_guide_summary(item) for item in ctx["faculty_guides"]),
+        )
     _write_form_labeled_answer(pdf, "Date", _date(step7.get("declaration_date")))
     _write_form_labeled_answer(pdf, "Place", _d(step7.get("declaration_place")))
 

@@ -231,9 +231,20 @@ def render_iaec_form_b_review_checklist_pdf(db: Session, project_id: int) -> byt
     meta_lines = [
         f"Project: {project.title or '-'}",
         f"Principal Investigator: {project.principal_investigator or '-'}",
-        f"Protocol: {(project.protocol_number or 'Pending')}",
-        f"Form B submitted: {format_display_date(form_b.submitted_at, fallback='Not submitted')}",
     ]
+    if ctx.get("faculty_guides"):
+        from crud.formb_application_pdf import format_faculty_guide_summary
+
+        meta_lines.append(
+            "LMCP Faculty Guide(s): "
+            + "; ".join(format_faculty_guide_summary(item) for item in ctx["faculty_guides"])
+        )
+    meta_lines.extend(
+        [
+            f"Protocol: {(project.protocol_number or 'Pending')}",
+            f"Form B submitted: {format_display_date(form_b.submitted_at, fallback='Not submitted')}",
+        ]
+    )
     for line in meta_lines:
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(pdf.epw, 5, _safe_text(line))

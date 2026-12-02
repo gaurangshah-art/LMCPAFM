@@ -271,6 +271,18 @@ def render_study_plan_annexure_pdf(db: Session, form_b_id: int) -> bytes:
     pdf.ln(2)
     _write_multiline(pdf, f"Project: {plan['project_title']}", 6)
     _write_multiline(pdf, f"Principal Investigator: {plan['principal_investigator']}", 6)
+    from crud.formb_application_pdf import (
+        format_faculty_guide_summary,
+        load_linked_lmcp_faculty_for_form_b,
+    )
+    faculty_guides = load_linked_lmcp_faculty_for_form_b(db, form_b_id)
+    if faculty_guides:
+        _write_multiline(
+            pdf,
+            "LMCP Faculty Guide(s): "
+            + "; ".join(format_faculty_guide_summary(item) for item in faculty_guides),
+            6,
+        )
     if plan.get("proposed_start_date"):
         _write_multiline(
             pdf,

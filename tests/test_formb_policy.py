@@ -186,3 +186,68 @@ def test_start_form_b_reuses_unsubmitted_pi_draft(client, monkeypatch):
     forced_res = client.post("/formb/start?force_new=true", headers=headers)
     assert forced_res.status_code == 200, forced_res.text
     assert forced_res.json()["id"] != first_id
+
+
+def test_submitted_form_b_pdfs_include_linked_faculty_guide(client, monkeypatch):
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    from crud.formb_application_pdf import render_cpcsea_form_b_application_pdf
+    from crud.formb_documents import render_study_plan_annexure_pdf
+    from crud.formb_iaec_review_checklist_pdf import render_iaec_form_b_review_checklist_pdf
+    from database.lmcpafm_models import FormB
+
+    student_headers, student_payload = _register_and_login(
+        client, monkeypatch, faculty=False, certified=False
+    )
+    faculty_headers, faculty_payload = _register_and_login(
+        client, monkeypatch, faculty=True, certified=True
+    )
+    with SessionLocal() as db:
+        faculty_user = db.query(User).filter(User.email == faculty_payload["email"]).first()
+        assert faculty_user is not None
+        faculty_user.name = "Dr. Meera Guide"
+        db.commit()
+        faculty_user_id = faculty_user.id
+
+    form_b_id = _start_and_complete_wizard(client, student_headers, student_payload)
+    upload_required_form_b_attachments(client, student_headers, form_b_id)
+    add_res = client.post(
+        "/formb/investigators",
+        json={
+            "form_b_id": form_b_id,
+            "name": "Dr. Meera Guide",
+            "project_role": "co_investigator",
+            "investigator_type": "faculty",
+        },
+        headers=student_headers,
+    )
+    assert add_res.status_code == 200, add_res.text
+    inv_id = add_res.json()["id"]
+
+    link_res = client.patch(
+        f"/formb/{form_b_id}/investigators/{inv_id}",
+        json={"user_id": faculty_user_id},
+        headers=student_headers,
+    )
+    assert link_res.status_code == 200, link_res.text
+
+    submit_res = client.post("/formb/submit", json={"form_b_id": form_b_id}, headers=faculty_headers)
+    assert submit_res.status_code == 200, submit_res.text
+
+    def _extract(pdf_bytes: bytes) -> str:
+        reader = PdfReader(BytesIO(pdf_bytes))
+        raw = "\n".join(page.extract_text() or "" for page in reader.pages)
+        return " ".join(raw.split())
+
+    with SessionLocal() as db:
+        form_b = db.query(FormB).filter(FormB.id == form_b_id).first()
+        assert form_b is not None
+        app_text = _extract(render_cpcsea_form_b_application_pdf(db, form_b.project_id))
+        annex_text = _extract(render_study_plan_annexure_pdf(db, form_b.id))
+        checklist_text = _extract(render_iaec_form_b_review_checklist_pdf(db, form_b.project_id))
+
+    for text in (app_text, annex_text, checklist_text):
+        assert "Dr. Meera Guide" in text
+        assert faculty_payload["email"] in text
+        assert "Certified Animal Handler" in text
