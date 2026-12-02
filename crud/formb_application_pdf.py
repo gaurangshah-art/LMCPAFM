@@ -456,6 +456,30 @@ def _format_requirement_row(req: dict) -> list[str]:
     ]
 
 
+def _format_profile_experience(profile: InvestigatorProfile | None) -> str:
+    if profile is None:
+        return ""
+    parts: list[str] = []
+    if profile.years_experience is not None:
+        parts.append(f"{profile.years_experience} year(s)")
+    if profile.animal_handling_experience and str(profile.animal_handling_experience).strip():
+        parts.append(str(profile.animal_handling_experience).strip())
+    return ". ".join(parts)
+
+
+def _format_role_label(role: str | None) -> str:
+    normalized = (role or "").strip().lower()
+    mapping = {
+        "principal_investigator": "Principal Investigator",
+        "co_investigator": "Co-Investigator",
+        "investigator": "Investigator",
+        "student_contributor": "Student Contributor",
+    }
+    if normalized in mapping:
+        return mapping[normalized]
+    return (role or "Investigator").replace("_", " ").title()
+
+
 def _is_verified_lmcp_faculty(user: User | None, profile: InvestigatorProfile | None) -> bool:
     if user is None or not user.status:
         return False
@@ -518,6 +542,7 @@ def load_linked_lmcp_faculty_for_form_b(db: Session, form_b_id: int) -> list[dic
                     )
                     or (linked_user.email or "").strip(),
                     "qualification": (profile.qualification or "").strip() if profile else "",
+                    "experience": _format_profile_experience(profile),
                     "certified": bool(linked_user.is_certified_animal_handler),
                     "role": row.project_role,
                 }
@@ -537,6 +562,7 @@ def load_linked_lmcp_faculty_for_form_b(db: Session, form_b_id: int) -> list[dic
                     "department": "",
                     "email": "",
                     "qualification": "",
+                    "experience": "",
                     "certified": False,
                     "role": row.project_role,
                 }
@@ -580,6 +606,24 @@ def _load_application_context(db: Session, project_id: int) -> dict:
     faculty_guides = load_linked_lmcp_faculty_for_form_b(db, form_b.id)
     faculty_row_ids = {item["row_id"] for item in faculty_guides if item.get("row_id") is not None}
     faculty_user_ids = {item["user_id"] for item in faculty_guides if item.get("user_id") is not None}
+    inv_user_ids = {row.user_id for row in investigators if row.user_id is not None}
+    inv_profiles = (
+        {
+            p.user_id: p
+            for p in db.query(InvestigatorProfile)
+            .filter(InvestigatorProfile.user_id.in_(inv_user_ids))
+            .all()
+        }
+        if inv_user_ids
+        else {}
+    )
+    pi_user_ids = {
+        row.user_id
+        for row in investigators
+        if row.user_id is not None
+        and (row.project_role or "").strip().lower()
+        in {"principal_investigator", "principal investigator"}
+    }
     co_investigators = [
         {
             "row_id": row.id,
@@ -587,6 +631,22 @@ def _load_application_context(db: Session, project_id: int) -> dict:
             "role": row.project_role,
             "type": row.investigator_type or "-",
             "user_id": row.user_id,
+            "designation": (
+                (inv_profiles[row.user_id].designation or "").strip()
+                if row.user_id in inv_profiles
+                else ""
+            ),
+            "department": (
+                (inv_profiles[row.user_id].department or "").strip()
+                if row.user_id in inv_profiles
+                else ""
+            ),
+            "qualification": (
+                (inv_profiles[row.user_id].qualification or "").strip()
+                if row.user_id in inv_profiles
+                else ""
+            ),
+            "experience": _format_profile_experience(inv_profiles.get(row.user_id)),
         }
         for row in investigators
         if (row.project_role or "").strip().lower()
@@ -613,6 +673,7 @@ def _load_application_context(db: Session, project_id: int) -> dict:
         "faculty_guides": faculty_guides,
         "faculty_row_ids": faculty_row_ids,
         "faculty_user_ids": faculty_user_ids,
+        "pi_user_ids": pi_user_ids,
         "co_investigators": co_investigators,
         "study_plan": study_plan,
     }
@@ -708,21 +769,59 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
 
     _write_numbered_block(pdf, "1", "Project / Dissertation / Thesis Title:", [_d(step2.get("title"))])
 
-    pi_rows: list[tuple[str, str]] = [
-        ("a. Name", _d(step1.get("principal_investigator"))),
-        ("b. Designation", _d(step1.get("designation"))),
-        ("c. Dept / Div / Lab", _d(step1.get("department"))),
-        ("d. Telephone No.", _d(step1.get("contact_phone"))),
-        ("e. E-mail Id", _d(step1.get("contact_email"))),
-        ("f. Experience in Lab animal experimentation", _d(step1.get("experience"))),
-        ("Qualifications", _d(step1.get("qualifications"))),
+    pi_name = _d(step1.get("principal_investigator"))
+    pi_desig_qual = "\n".join(
+        item
+        for item in (
+            str(step1.get("designation") or "").strip(),
+            str(step1.get("qualifications") or "").strip(),
+        )
+        if item
+    ) or "-"
+    pi_contact = "\n".join(
+        item
+        for item in (
+            str(step1.get("contact_phone") or "").strip(),
+            str(step1.get("contact_email") or "").strip(),
+        )
+        if item
+    ) or "-"
+
+    pi_user_ids = ctx.get("pi_user_ids") or set()
+    investigator_table_rows: list[list[str]] = [
+        [
+            "Principal Investigator",
+            pi_name,
+            pi_desig_qual,
+            _d(step1.get("department")),
+            pi_contact,
+            _d(step1.get("experience")),
+        ]
     ]
-    if ctx.get("faculty_guides"):
-        pi_rows.append(
-            (
-                "LMCP Faculty Guide / Co-Investigator(s)",
-                "\n".join(format_faculty_guide_summary(guide) for guide in ctx["faculty_guides"]),
+
+    for guide in ctx.get("faculty_guides") or []:
+        guide_role = (guide.get("role") or "").strip().lower()
+        if guide_role in {"principal_investigator", "principal investigator"}:
+            continue
+        if guide.get("user_id") is not None and guide.get("user_id") in pi_user_ids:
+            continue
+        guide_desig_qual = "\n".join(
+            item
+            for item in (
+                (guide.get("designation") or "").strip(),
+                (guide.get("qualification") or "").strip(),
             )
+            if item
+        ) or "-"
+        investigator_table_rows.append(
+            [
+                "LMCP Faculty Guide",
+                _d(guide.get("name")),
+                guide_desig_qual,
+                _d(guide.get("department")),
+                "-",
+                _d(guide.get("experience")),
+            ]
         )
 
     remaining_co = [
@@ -731,12 +830,24 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
         if row.get("row_id") not in (ctx.get("faculty_row_ids") or set())
         and (row.get("user_id") is None or row.get("user_id") not in (ctx.get("faculty_user_ids") or set()))
     ]
-    if remaining_co:
-        pi_rows.append(
-            (
-                "Co-investigators / co-guides",
-                "\n".join(f"{row['name']} ({row['role']}, {row['type']})" for row in remaining_co),
+    for row in remaining_co:
+        co_desig_qual = "\n".join(
+            item
+            for item in (
+                (row.get("designation") or "").strip(),
+                (row.get("qualification") or "").strip(),
             )
+            if item
+        ) or _d(row.get("type"))
+        investigator_table_rows.append(
+            [
+                _format_role_label(row.get("role")),
+                _d(row.get("name")),
+                co_desig_qual,
+                _d(row.get("department")),
+                "-",
+                _d(row.get("experience")),
+            ]
         )
 
     _write_numbered_block(
@@ -745,7 +856,12 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
         "Principal Investigator / Research Guide / Advisor:",
         [],
     )
-    _write_key_value_table(pdf, pi_rows)
+    _write_grid_table(
+        pdf,
+        ["Role", "Name", "Designation & Qualification", "Dept / Div / Lab", "Contact", "Lab Animal Experience"],
+        investigator_table_rows,
+        [24, 28, 30, 24, 38, 36],
+    )
 
     personnel = step6.get("authorized_personnel") or []
     _write_numbered_block(
