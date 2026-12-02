@@ -249,5 +249,5 @@ def test_submitted_form_b_pdfs_include_linked_faculty_guide(client, monkeypatch)
 
     for text in (app_text, annex_text, checklist_text):
         assert "Dr. Meera Guide" in text
-        assert faculty_payload["email"] in text
-        assert "Certified Animal Handler" in text
+        assert faculty_payload["email"] not in text
+        assert "Certified Animal Handler" not in text

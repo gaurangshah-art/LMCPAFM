@@ -423,10 +423,6 @@ def format_faculty_guide_summary(entry: dict) -> str:
     meta = [item for item in (entry.get("designation"), entry.get("department")) if item]
     if meta:
         parts.append(f"({', '.join(meta)})")
-    if entry.get("email"):
-        parts.append(f"- {entry['email']}")
-    if entry.get("certified"):
-        parts.append("[Certified Animal Handler]")
     return " ".join(parts)
 
 
@@ -604,7 +600,7 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
     if ctx.get("faculty_guides"):
         _write_form_question(
             pdf,
-            "LMCP Faculty Guide / Certified Supervisor(s):",
+            "LMCP Faculty Guide / Co-Investigator(s):",
             indent=FORM_B_SUBQUESTION_INDENT_MM,
         )
         for guide in ctx["faculty_guides"]:
