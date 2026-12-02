@@ -286,6 +286,132 @@ def _write_section_i_table(pdf: FPDF, rows: list[tuple[str, str]]) -> None:
     pdf.set_y(y_cursor)
 
 
+def _write_key_value_table(
+    pdf: FPDF,
+    rows: list[tuple[str, str]],
+    *,
+    label_ratio: float = 0.36,
+    font_size: int = 8,
+    line_height: float = 4.5,
+    cell_padding_h: float = 2.5,
+    cell_padding_v: float = 2.0,
+) -> None:
+    if not rows:
+        return
+    label_width = pdf.epw * label_ratio
+    value_width = pdf.epw - label_width
+    label_text_width = label_width - (cell_padding_h * 2)
+    value_text_width = value_width - (cell_padding_h * 2)
+    x_start = pdf.l_margin
+
+    for label, value in rows:
+        pdf.set_font("Helvetica", "B", font_size)
+        label_lines = max(
+            len(
+                pdf.multi_cell(
+                    label_text_width,
+                    line_height,
+                    _safe_text(label),
+                    dry_run=True,
+                    output="LINES",
+                )
+            ),
+            1,
+        )
+        pdf.set_font("Helvetica", "", font_size)
+        value_lines = max(
+            len(
+                pdf.multi_cell(
+                    value_text_width,
+                    line_height,
+                    _safe_text(value),
+                    dry_run=True,
+                    output="LINES",
+                )
+            ),
+            1,
+        )
+        row_height = (max(label_lines, value_lines) * line_height) + (cell_padding_v * 2)
+        if pdf.get_y() + row_height > pdf.page_break_trigger:
+            pdf.add_page()
+
+        row_top = pdf.get_y()
+        pdf.set_fill_color(246, 248, 251)
+        pdf.rect(x_start, row_top, label_width, row_height, style="DF")
+        pdf.rect(x_start + label_width, row_top, value_width, row_height, style="D")
+
+        pdf.set_font("Helvetica", "B", font_size)
+        pdf.set_xy(x_start + cell_padding_h, row_top + cell_padding_v)
+        pdf.multi_cell(label_text_width, line_height, _safe_text(label), border=0)
+
+        pdf.set_font("Helvetica", "", font_size)
+        pdf.set_xy(x_start + label_width + cell_padding_h, row_top + cell_padding_v)
+        pdf.multi_cell(value_text_width, line_height, _safe_text(value), border=0)
+
+        pdf.set_y(row_top + row_height)
+    pdf.ln(1.5)
+
+
+def _write_grid_table(
+    pdf: FPDF,
+    headers: list[str],
+    rows: list[list[str]],
+    col_weights: list[float],
+    *,
+    font_size: int = 7,
+    header_font_size: int = 8,
+    line_height: float = 4.0,
+    cell_padding_h: float = 1.8,
+    cell_padding_v: float = 2.0,
+) -> None:
+    total_weight = sum(col_weights)
+    col_widths = [pdf.epw * (w / total_weight) for w in col_weights]
+    x_start = pdf.l_margin
+
+    def _measure_row(cells: list[str], *, bold: bool, size: int) -> float:
+        pdf.set_font("Helvetica", "B" if bold else "", size)
+        max_lines = 1
+        for width, cell in zip(col_widths, cells):
+            text_w = max(width - (cell_padding_h * 2), 4.0)
+            lines = pdf.multi_cell(
+                text_w,
+                line_height,
+                _safe_text(cell),
+                dry_run=True,
+                output="LINES",
+            )
+            max_lines = max(max_lines, len(lines))
+        return (max_lines * line_height) + (cell_padding_v * 2)
+
+    def _draw_row(cells: list[str], *, bold: bool, size: int, fill: bool) -> None:
+        row_height = _measure_row(cells, bold=bold, size=size)
+        row_top = pdf.get_y()
+        if fill:
+            pdf.set_fill_color(240, 244, 248)
+        x = x_start
+        for width, cell in zip(col_widths, cells):
+            pdf.rect(x, row_top, width, row_height, style="DF" if fill else "D")
+            pdf.set_font("Helvetica", "B" if bold else "", size)
+            pdf.set_xy(x + cell_padding_h, row_top + cell_padding_v)
+            pdf.multi_cell(max(width - (cell_padding_h * 2), 4.0), line_height, _safe_text(cell), border=0)
+            x += width
+        pdf.set_y(row_top + row_height)
+
+    header_height = _measure_row(headers, bold=True, size=header_font_size)
+    first_row_height = _measure_row(rows[0], bold=False, size=font_size) if rows else 0.0
+    if pdf.get_y() + header_height + first_row_height > pdf.page_break_trigger:
+        pdf.add_page()
+    _draw_row(headers, bold=True, size=header_font_size, fill=True)
+
+    for cells in rows:
+        row_height = _measure_row(cells, bold=False, size=font_size)
+        if pdf.get_y() + row_height > pdf.page_break_trigger:
+            pdf.add_page()
+            _draw_row(headers, bold=True, size=header_font_size, fill=True)
+        _draw_row(cells, bold=False, size=font_size, fill=False)
+    pdf.ln(1.5)
+
+
 def _write_numbered_block(
     pdf: FPDF,
     number: str,
@@ -582,29 +708,22 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
 
     _write_numbered_block(pdf, "1", "Project / Dissertation / Thesis Title:", [_d(step2.get("title"))])
 
-    pi_lines = [
-        f"a. Name: {_d(step1.get('principal_investigator'))}",
-        f"b. Designation: {_d(step1.get('designation'))}",
-        f"c. Dept / Div/ Lab: {_d(step1.get('department'))}",
-        f"d. Telephone No.: {_d(step1.get('contact_phone'))}",
-        f"e. E-mail Id: {_d(step1.get('contact_email'))}",
-        f"f. Experience in Lab animal experimentation: {_d(step1.get('experience'))}",
-        f"Qualifications: {_d(step1.get('qualifications'))}",
+    pi_rows: list[tuple[str, str]] = [
+        ("a. Name", _d(step1.get("principal_investigator"))),
+        ("b. Designation", _d(step1.get("designation"))),
+        ("c. Dept / Div / Lab", _d(step1.get("department"))),
+        ("d. Telephone No.", _d(step1.get("contact_phone"))),
+        ("e. E-mail Id", _d(step1.get("contact_email"))),
+        ("f. Experience in Lab animal experimentation", _d(step1.get("experience"))),
+        ("Qualifications", _d(step1.get("qualifications"))),
     ]
-    _write_numbered_block(
-        pdf,
-        "2",
-        "Principal Investigator / Research Guide / Advisor:",
-        pi_lines,
-    )
     if ctx.get("faculty_guides"):
-        _write_form_question(
-            pdf,
-            "LMCP Faculty Guide / Co-Investigator(s):",
-            indent=FORM_B_SUBQUESTION_INDENT_MM,
+        pi_rows.append(
+            (
+                "LMCP Faculty Guide / Co-Investigator(s)",
+                "\n".join(format_faculty_guide_summary(guide) for guide in ctx["faculty_guides"]),
+            )
         )
-        for guide in ctx["faculty_guides"]:
-            _write_form_answer(pdf, format_faculty_guide_summary(guide))
 
     remaining_co = [
         row
@@ -613,41 +732,56 @@ def _render_section_ii(pdf: _FormBPDF, ctx: dict) -> None:
         and (row.get("user_id") is None or row.get("user_id") not in (ctx.get("faculty_user_ids") or set()))
     ]
     if remaining_co:
-        co_lines = [
-            f"- {row['name']} ({row['role']}, {row['type']})" for row in remaining_co
-        ]
-        _write_form_question(pdf, "Co-investigators / co-guides:", indent=FORM_B_SUBQUESTION_INDENT_MM)
-        for line in co_lines:
-            _write_form_answer(pdf, line.lstrip("- ").strip())
+        pi_rows.append(
+            (
+                "Co-investigators / co-guides",
+                "\n".join(f"{row['name']} ({row['role']}, {row['type']})" for row in remaining_co),
+            )
+        )
+
+    _write_numbered_block(
+        pdf,
+        "2",
+        "Principal Investigator / Research Guide / Advisor:",
+        [],
+    )
+    _write_key_value_table(pdf, pi_rows)
 
     personnel = step6.get("authorized_personnel") or []
-    personnel_lines = []
-    for index, person in enumerate(personnel, start=1):
-        personnel_lines.extend(
-            [
-                f"Person {index}:",
-                f"  a. Name: {_d(person.get('name'))}",
-                f"  b. Designation: {_d(person.get('designation'))}",
-                f"  c. Department: {_d(person.get('department'))}",
-                f"  d. Telephone No.: {_d(person.get('telephone'))}",
-                f"  e. E-mail Id: {_d(person.get('email'))}",
-                f"  f. Experience in Lab animal experimentation: {_d(person.get('experience'))}",
-            ]
-        )
-    if step6.get("training_level") or step6.get("training_details") or step6.get("competency_certification"):
-        personnel_lines.extend(
-            [
-                f"Training level: {_d(step6.get('training_level'))}",
-                f"Training details: {_d(step6.get('training_details'))}",
-                f"Competency certification: {_d(step6.get('competency_certification'))}",
-            ]
-        )
     _write_numbered_block(
         pdf,
         "3",
         "List of all individuals authorized to conduct procedures under this proposal.",
-        personnel_lines or ["-"],
+        [] if personnel or step6.get("training_level") or step6.get("training_details") or step6.get("competency_certification") else ["-"],
     )
+    if personnel:
+        personnel_table_rows = [
+            [
+                str(index),
+                _d(person.get("name")),
+                _d(person.get("designation")),
+                _d(person.get("department")),
+                _d(person.get("telephone")),
+                _d(person.get("email")),
+                _d(person.get("experience")),
+            ]
+            for index, person in enumerate(personnel, start=1)
+        ]
+        _write_grid_table(
+            pdf,
+            ["#", "Name", "Designation", "Department", "Telephone", "E-mail Id", "Lab Animal Experience"],
+            personnel_table_rows,
+            [7, 25, 22, 22, 24, 38, 42],
+        )
+
+    training_rows: list[tuple[str, str]] = []
+    if step6.get("training_level") or step6.get("training_details") or step6.get("competency_certification"):
+        training_rows = [
+            ("Training level", _d(step6.get("training_level"))),
+            ("Training details", _d(step6.get("training_details"))),
+            ("Competency certification", _d(step6.get("competency_certification"))),
+        ]
+        _write_key_value_table(pdf, training_rows)
 
     funding_refs = step2.get("funding_proof_references") or []
     if isinstance(funding_refs, list):
