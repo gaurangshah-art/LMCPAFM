@@ -79,6 +79,23 @@ def get_editable_form_b(db: Session, user: User, form_b_id: int) -> FormB:
     return form_b
 
 
+def is_verified_lmcp_faculty_user(db: Session, user: User | None) -> bool:
+    if user is None or not user.status:
+        return False
+    if user.admin_provisioned or user.is_certified_animal_handler:
+        return True
+    profile = (
+        db.query(InvestigatorProfile)
+        .filter(InvestigatorProfile.user_id == user.id)
+        .first()
+    )
+    return bool(
+        profile is not None
+        and profile.is_lmcp_faculty
+        and not profile.is_self_registered_scholar
+    )
+
+
 def assert_can_submit(db: Session, user: User, form_b_id: int) -> FormB:
     form_b = db.query(FormB).filter(FormB.id == form_b_id).first()
     if form_b is None:
@@ -88,7 +105,15 @@ def assert_can_submit(db: Session, user: User, form_b_id: int) -> FormB:
     if form_b.submitted_at is not None:
         raise CRUDValidationError("Form B has already been submitted")
     if not membership.can_submit_form_b:
-        raise CRUDValidationError("You do not have permission to submit this Form B")
+        if is_verified_lmcp_faculty_user(db, user):
+            membership.can_submit_form_b = True
+            membership.can_view_status = True
+            membership.can_view_approval_letters = True
+            if (membership.investigator_type or "").strip().lower() in ("", "external", "investigator"):
+                membership.investigator_type = "faculty"
+            db.flush()
+        else:
+            raise CRUDValidationError("You do not have permission to submit this Form B")
 
     return form_b
 

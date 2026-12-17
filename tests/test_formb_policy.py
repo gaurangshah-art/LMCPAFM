@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from database.database import SessionLocal
-from database.lmcpafm_models import Species, Strain
+from database.lmcpafm_models import FormBInvestigator, Species, Strain
 from models.user import User
 from tests.formb_payloads import (
     step1_body,
@@ -251,3 +251,62 @@ def test_submitted_form_b_pdfs_include_linked_faculty_guide(client, monkeypatch)
         assert "Dr. Meera Guide" in text
         assert faculty_payload["email"] not in text
         assert "Certified Animal Handler" not in text
+
+
+def test_linked_faculty_co_investigator_can_submit_even_when_added_as_investigator(client, monkeypatch):
+    """External applicant adds LMCP faculty with type='investigator' -> faculty can still submit."""
+    external_headers, external_payload = _register_and_login(
+        client, monkeypatch, faculty=False, certified=False
+    )
+    faculty_headers, faculty_payload = _register_and_login(
+        client, monkeypatch, faculty=True, certified=True
+    )
+    with SessionLocal() as db:
+        faculty_user = db.query(User).filter(User.email == faculty_payload["email"]).first()
+        assert faculty_user is not None
+        faculty_user_id = faculty_user.id
+
+    form_b_id = _start_and_complete_wizard(client, external_headers, external_payload)
+    upload_required_form_b_attachments(client, external_headers, form_b_id)
+
+    add_res = client.post(
+        "/formb/investigators",
+        json={
+            "form_b_id": form_b_id,
+            "name": "Dr. External Co-Inv",
+            "project_role": "co_investigator",
+            "investigator_type": "investigator",
+        },
+        headers=external_headers,
+    )
+    assert add_res.status_code == 200, add_res.text
+    inv_id = add_res.json()["id"]
+    assert add_res.json()["can_submit_form_b"] is False
+
+    link_res = client.patch(
+        f"/formb/{form_b_id}/investigators/{inv_id}",
+        json={"user_id": faculty_user_id},
+        headers=external_headers,
+    )
+    assert link_res.status_code == 200, link_res.text
+    assert link_res.json()["investigator_type"] == "faculty"
+    assert link_res.json()["can_submit_form_b"] is True
+
+    # Also simulate an existing draft created before this fix (linked, but type='investigator' & can_submit=False).
+    with SessionLocal() as db:
+        row = db.query(FormBInvestigator).filter(FormBInvestigator.id == inv_id).first()
+        assert row is not None
+        row.investigator_type = "investigator"
+        row.can_submit_form_b = False
+        row.can_view_approval_letters = False
+        db.commit()
+
+    submit_res = client.post("/formb/submit", json={"form_b_id": form_b_id}, headers=faculty_headers)
+    assert submit_res.status_code == 200, submit_res.text
+
+    with SessionLocal() as db:
+        row = db.query(FormBInvestigator).filter(FormBInvestigator.id == inv_id).first()
+        assert row is not None
+        assert row.investigator_type == "faculty"
+        assert row.can_submit_form_b is True
+        assert row.can_view_approval_letters is True
