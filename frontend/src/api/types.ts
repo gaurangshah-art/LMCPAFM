@@ -164,6 +164,7 @@ export interface IAECMemberRecord {
   id: number;
   full_name: string;
   designation: string;
+  email?: string | null;
   display_order: number;
   active: boolean;
   user_id: number | null;

@@ -545,8 +545,18 @@ class MeetingIaecReviewPackSendRead(BaseModel):
     ok: bool = True
     sent_to: list[str]
     attachment_count: int
+    email_count: int = 1
     protocol_count: int
     protocols: list[str]
+    total_bytes: int = 0
+
+
+class SubmittedProtocolsZipEmailRequest(BaseModel):
+    form_b_ids: Optional[list[int]] = None
+    meeting_id: Optional[int] = None
+    recipient_emails: Optional[list[str]] = None
+    subject: Optional[str] = None
+    note: Optional[str] = None
 
 
 class FormBAttachmentRead(BaseModel):

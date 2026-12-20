@@ -1,4 +1,6 @@
 from datetime import date, datetime, timezone
+from io import BytesIO
+import zipfile
 
 from database.lmcpafm_models import FormB, IAECMeeting, IAECProject
 
@@ -345,10 +347,155 @@ def test_meeting_iaec_review_pack_email(client, iaec_auth_headers, monkeypatch):
     data = res.json()
     assert data["protocol_count"] == 1
     assert data["attachment_count"] == 1
+    assert data["email_count"] == 1
     assert "member1@lmcp.ac.in" in data["sent_to"]
     assert len(sent["attachments"]) == 1
-    assert sent["attachments"][0][1] == "IAEC_Meeting_4_Review_Pack.pdf"
-    assert sent["attachments"][0][0].startswith(b"%PDF")
+    assert sent["attachments"][0][1] == "IAEC_Meeting_4_Review_Pack.zip"
+    with zipfile.ZipFile(BytesIO(sent["attachments"][0][0])) as zf:
+        names = zf.namelist()
+        assert "00_Meeting_Review_Agenda.pdf" in names
+        assert any(name.startswith("01_FormB_") and name.endswith(".pdf") for name in names)
+        for name in names:
+            assert zf.read(name).startswith(b"%PDF")
+
+
+def test_submitted_protocols_zip_download_and_email_excludes_drafts(
+    client, iaec_auth_headers, monkeypatch
+):
+    from database.database import SessionLocal
+
+    db = SessionLocal()
+    meeting, submitted_fb = _seed_invitation_ready_form_b(db)
+    draft_project = IAECProject(
+        title="Incomplete Student Draft",
+        investigator_name="Student Draft",
+        principal_investigator="Student Draft",
+    )
+    db.add(draft_project)
+    db.flush()
+    draft_fb = FormB(
+        project_id=draft_project.id,
+        date=date.today(),
+        submitted_at=None,
+        application_data={"step1": {"principal_investigator": "Student Draft"}},
+    )
+    db.add(draft_fb)
+    db.commit()
+    db.refresh(draft_fb)
+    submitted_id = submitted_fb.id
+    draft_id = draft_fb.id
+    meeting_id = meeting.id
+    db.close()
+
+    # Add IAEC member with email via UI endpoint
+    member_res = client.post(
+        "/iaec/members",
+        json={
+            "full_name": "Dr. Committee Nominee",
+            "designation": "CPCSEA Main Nominee",
+            "email": "nominee@cpcsea.org",
+            "display_order": 1,
+        },
+        headers=iaec_auth_headers,
+    )
+    assert member_res.status_code == 200, member_res.text
+    assert member_res.json()["email"] == "nominee@cpcsea.org"
+
+    emails_res = client.get("/iaec/member-emails", headers=iaec_auth_headers)
+    assert emails_res.status_code == 200, emails_res.text
+    assert "nominee@cpcsea.org" in emails_res.json()["emails"]
+
+    # Download ZIP of all submitted protocols (must exclude draft)
+    dl_res = client.get("/iaec/submitted-protocols/zip/download", headers=iaec_auth_headers)
+    assert dl_res.status_code == 200, dl_res.text
+    assert dl_res.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(BytesIO(dl_res.content)) as zf:
+        names = zf.namelist()
+        assert "00_Submitted_Protocols_Index.pdf" in names
+        assert any(f"FormB_{submitted_id}_" in name for name in names)
+        assert not any(f"FormB_{draft_id}_" in name for name in names)
+
+    # Meeting review pack ZIP download also works
+    mtg_dl_res = client.get(
+        f"/iaec/meeting/{meeting_id}/review-pack-zip/download",
+        headers=iaec_auth_headers,
+    )
+    assert mtg_dl_res.status_code == 200, mtg_dl_res.text
+    with zipfile.ZipFile(BytesIO(mtg_dl_res.content)) as zf:
+        assert "00_Meeting_Review_Agenda.pdf" in zf.namelist()
+
+    # Explicitly requesting a draft in send-zip must fail with 400
+    monkeypatch.setenv("IAEC_SMTP_HOST", "smtp.test")
+    monkeypatch.setenv("IAEC_SENDER_EMAIL", "iaec@lmcp.ac.in")
+    draft_err = client.post(
+        "/iaec/submitted-protocols/send-zip/sync",
+        json={"form_b_ids": [draft_id]},
+        headers=iaec_auth_headers,
+    )
+    assert draft_err.status_code == 400
+    assert "draft" in draft_err.json()["detail"].lower()
+
+    # Send ZIP of all submitted protocols to IAEC members
+    sent_calls: list[dict] = []
+
+    def fake_send(to_emails, subject, body, attachments):
+        sent_calls.append(
+            {
+                "to": to_emails,
+                "subject": subject,
+                "body": body,
+                "attachments": attachments,
+            }
+        )
+
+    monkeypatch.setattr("crud.formb_email._send_email_with_attachments", fake_send)
+    send_res = client.post(
+        "/iaec/submitted-protocols/send-zip/sync",
+        json={"note": "Please review ahead of the meeting."},
+        headers=iaec_auth_headers,
+    )
+    assert send_res.status_code == 200, send_res.text
+    payload = send_res.json()
+    assert payload["protocol_count"] >= 1
+    assert payload["email_count"] == 1
+    assert "nominee@cpcsea.org" in payload["sent_to"]
+    assert len(sent_calls) == 1
+    assert sent_calls[0]["attachments"][0][1].endswith(".zip")
+    assert "Please review ahead of the meeting." in sent_calls[0]["body"]
+    with zipfile.ZipFile(BytesIO(sent_calls[0]["attachments"][0][0])) as zf:
+        sent_names = zf.namelist()
+        assert "00_Submitted_Protocols_Index.pdf" in sent_names
+        assert any(f"FormB_{submitted_id}_" in name for name in sent_names)
+        assert not any(f"FormB_{draft_id}_" in name for name in sent_names)
+
+
+def test_pack_entries_into_zips_splits_large_batches():
+    import random
+    from crud.formb_email import _pack_entries_into_zips
+
+    rng = random.Random(42)
+    chunk_a = rng.randbytes(4000)
+    chunk_b = rng.randbytes(4000)
+    chunk_c = rng.randbytes(4000)
+
+    parts = _pack_entries_into_zips(
+        ("00_Index.pdf", b"%PDF-index"),
+        [
+            ("01_A.pdf", chunk_a, "Proto A"),
+            ("02_B.pdf", chunk_b, "Proto B"),
+            ("03_C.pdf", chunk_c, "Proto C"),
+        ],
+        base_name="IAEC_Submitted_Protocols",
+        max_bytes=5500,
+    )
+    assert len(parts) >= 2
+    seen_files: set[str] = set()
+    for idx, (zip_bytes, filename, labels) in enumerate(parts, start=1):
+        assert filename == f"IAEC_Submitted_Protocols_Part_{idx}_of_{len(parts)}.zip"
+        assert len(labels) >= 1
+        with zipfile.ZipFile(BytesIO(zip_bytes)) as zf:
+            seen_files.update(zf.namelist())
+    assert {"00_Index.pdf", "01_A.pdf", "02_B.pdf", "03_C.pdf"}.issubset(seen_files)
 
 
 def test_meeting_summary_pdf_download(client, iaec_auth_headers):

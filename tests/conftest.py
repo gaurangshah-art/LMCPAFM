@@ -71,6 +71,17 @@ def certify_user_email(email: str) -> None:
         db.close()
 
 
+def _clear_must_change_password(email: str) -> None:
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.email == email).first()
+        if user is not None:
+            user.must_change_password = False
+            db.commit()
+    finally:
+        db.close()
+
+
 def _login_headers(client, email: str, password: str = "StrongPass@123") -> dict[str, str]:
     login_res = client.post("/auth/login", json={"email": email, "password": password})
     assert login_res.status_code == 200, login_res.text
@@ -99,6 +110,7 @@ def staff_auth_headers(client, admin_auth_headers):
         headers=admin_auth_headers,
     )
     assert create_res.status_code == 201, create_res.text
+    _clear_must_change_password(email)
     return _login_headers(client, email, password)
 
 
@@ -118,6 +130,7 @@ def iaec_auth_headers(client, admin_auth_headers):
         headers=admin_auth_headers,
     )
     assert create_res.status_code == 201, create_res.text
+    _clear_must_change_password(email)
     return _login_headers(client, email, password)
 
 
@@ -138,4 +151,5 @@ def certified_investigator_auth_headers(client, admin_auth_headers):
         headers=admin_auth_headers,
     )
     assert create_res.status_code == 201, create_res.text
+    _clear_must_change_password(email)
     return _login_headers(client, email, password)

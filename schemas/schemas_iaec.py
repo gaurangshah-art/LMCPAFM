@@ -184,6 +184,7 @@ class IAECMeetingUpdate(BaseModel):
 class IAECMemberCreate(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=200)
     designation: str = Field(..., min_length=1, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
     display_order: int = 0
     user_id: int | None = None
 
@@ -191,6 +192,7 @@ class IAECMemberCreate(BaseModel):
 class IAECMemberUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
     designation: str | None = Field(default=None, min_length=1, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
     display_order: int | None = None
     active: bool | None = None
     user_id: int | None = None
@@ -200,6 +202,7 @@ class IAECMemberRead(BaseModel):
     id: int
     full_name: str
     designation: str
+    email: str | None = None
     display_order: int
     active: bool
     user_id: int | None = None

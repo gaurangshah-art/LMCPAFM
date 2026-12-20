@@ -323,23 +323,65 @@ export async function downloadScheduleVPdf(meetingId: number): Promise<Blob> {
   return data;
 }
 
-export async function sendMeetingIaecReviewPacks(meetingId: number): Promise<{
+export interface IaecReviewPackSendResult {
   ok: boolean;
   sent_to: string[];
   attachment_count: number;
+  email_count?: number;
   protocol_count: number;
   protocols: string[];
-}> {
-  const { data } = await apiClient.post<{
-    ok: boolean;
-    sent_to: string[];
-    attachment_count: number;
-    protocol_count: number;
-    protocols: string[];
-  }>(`/iaec/meeting/${meetingId}/send-member-review-packs/sync`, undefined, {
+  total_bytes?: number;
+}
+
+export async function sendMeetingIaecReviewPacks(
+  meetingId: number,
+  payload?: { recipient_emails?: string[]; note?: string },
+): Promise<IaecReviewPackSendResult> {
+  const { data } = await apiClient.post<IaecReviewPackSendResult>(
+    `/iaec/meeting/${meetingId}/send-member-review-packs/sync`,
+    payload ?? undefined,
+    { timeout: 300000 },
+  );
+  return data;
+}
+
+export async function downloadMeetingReviewPackZip(meetingId: number): Promise<Blob> {
+  const { data } = await apiClient.get(`/iaec/meeting/${meetingId}/review-pack-zip/download`, {
+    responseType: "blob",
     timeout: 300000,
   });
   return data;
+}
+
+export async function downloadSubmittedProtocolsZip(formBIds?: number[]): Promise<Blob> {
+  const params =
+    formBIds && formBIds.length > 0 ? { form_b_ids: formBIds.join(",") } : undefined;
+  const { data } = await apiClient.get("/iaec/submitted-protocols/zip/download", {
+    params,
+    responseType: "blob",
+    timeout: 300000,
+  });
+  return data;
+}
+
+export async function sendSubmittedProtocolsZipEmail(payload?: {
+  form_b_ids?: number[];
+  meeting_id?: number;
+  recipient_emails?: string[];
+  subject?: string;
+  note?: string;
+}): Promise<IaecReviewPackSendResult> {
+  const { data } = await apiClient.post<IaecReviewPackSendResult>(
+    "/iaec/submitted-protocols/send-zip/sync",
+    payload ?? {},
+    { timeout: 300000 },
+  );
+  return data;
+}
+
+export async function getIaecMemberEmails(): Promise<string[]> {
+  const { data } = await apiClient.get<{ emails: string[] }>("/iaec/member-emails");
+  return data.emails ?? [];
 }
 
 export async function downloadFormBReviewPackPdf(projectId: number): Promise<Blob> {
@@ -386,6 +428,7 @@ export async function getIaecMembers(activeOnly = false): Promise<IAECMemberReco
 export async function createIaecMember(payload: {
   full_name: string;
   designation: string;
+  email?: string | null;
   display_order?: number;
 }): Promise<IAECMemberRecord> {
   const { data } = await apiClient.post<IAECMemberRecord>("/iaec/members", payload);
@@ -397,6 +440,7 @@ export async function updateIaecMember(
   payload: Partial<{
     full_name: string;
     designation: string;
+    email: string | null;
     display_order: number;
     active: boolean;
   }>,

@@ -15,11 +15,23 @@ def list_iaec_members(db: Session, *, active_only: bool = True) -> list[IAECMemb
     return query.all()
 
 
+def _normalize_optional_email(email: str | None) -> str | None:
+    if email is None:
+        return None
+    cleaned = email.strip()
+    if not cleaned:
+        return None
+    if "@" not in cleaned or "." not in cleaned.split("@", 1)[-1]:
+        raise CRUDValidationError("Enter a valid email address for the IAEC member.")
+    return cleaned
+
+
 def create_iaec_member(
     db: Session,
     *,
     full_name: str,
     designation: str,
+    email: str | None = None,
     display_order: int = 0,
     user_id: int | None = None,
 ) -> IAECMember:
@@ -30,6 +42,7 @@ def create_iaec_member(
     row = IAECMember(
         full_name=name,
         designation=role,
+        email=_normalize_optional_email(email),
         display_order=display_order,
         user_id=user_id,
         active=True,
@@ -46,6 +59,8 @@ def update_iaec_member(
     *,
     full_name: str | None = None,
     designation: str | None = None,
+    email: str | None = None,
+    email_provided: bool = False,
     display_order: int | None = None,
     active: bool | None = None,
     user_id: int | None = None,
@@ -57,6 +72,8 @@ def update_iaec_member(
         row.full_name = full_name.strip()
     if designation is not None:
         row.designation = designation.strip()
+    if email_provided or email is not None:
+        row.email = _normalize_optional_email(email)
     if display_order is not None:
         row.display_order = display_order
     if active is not None:

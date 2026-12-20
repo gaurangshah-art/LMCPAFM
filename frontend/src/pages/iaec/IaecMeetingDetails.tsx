@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import {
+  downloadMeetingReviewPackZip,
   downloadScheduleVPdf,
   finalizeFormBApproval,
   saveMeetingAttendance,
@@ -62,6 +63,7 @@ export function IaecMeetingDetails() {
   const [savingMinutes, setSavingMinutes] = useState(false);
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [downloadingScheduleV, setDownloadingScheduleV] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const [sendingMemberPacks, setSendingMemberPacks] = useState(false);
   const [sendingInvitationId, setSendingInvitationId] = useState<number | null>(null);
   const [finalizingApprovalId, setFinalizingApprovalId] = useState<number | null>(null);
@@ -146,11 +148,31 @@ export function IaecMeetingDetails() {
     }
   }
 
+  async function handleDownloadReviewPackZip() {
+    if (!meetingId) return;
+    setDownloadingZip(true);
+    setActionMessage(null);
+    try {
+      const blob = await downloadMeetingReviewPackZip(Number(meetingId));
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `IAEC_Meeting_${meeting?.meeting_number ?? meetingId}_Review_Pack.zip`;
+      link.click();
+      window.URL.revokeObjectURL(url);
+      setActionMessage("Meeting review pack ZIP downloaded.");
+    } catch (error) {
+      setActionMessage(getApiErrorMessage(error));
+    } finally {
+      setDownloadingZip(false);
+    }
+  }
+
   async function handleEmailIaecReviewPacks() {
     if (!meetingId) return;
     if (
       !window.confirm(
-        "Email all IAEC members the meeting review agenda plus a Form B review pack (checklist + PDF) for each protocol assigned to this meeting?",
+        "Create a ZIP of the meeting agenda plus all submitted Form B review packs assigned to this meeting and email it to all IAEC members?",
       )
     ) {
       return;
@@ -159,8 +181,13 @@ export function IaecMeetingDetails() {
     setActionMessage(null);
     try {
       const result = await sendMeetingIaecReviewPacks(Number(meetingId));
+      const mb =
+        result.total_bytes && result.total_bytes > 0
+          ? ` (${(result.total_bytes / (1024 * 1024)).toFixed(2)} MB)`
+          : "";
+      const parts = result.email_count ?? result.attachment_count;
       setActionMessage(
-        `Review pack sent to ${result.sent_to.join(", ")} (1 merged PDF, ${result.protocol_count} protocol(s)).`,
+        `Review pack ZIP sent to ${result.sent_to.join(", ")} — ${parts} ZIP email(s), ${result.protocol_count} submitted protocol(s)${mb}.`,
       );
     } catch (error) {
       setActionMessage(getApiErrorMessage(error));
@@ -339,9 +366,10 @@ export function IaecMeetingDetails() {
       <section className="dashboard-section">
         <h3>Assigned Form B Projects (Item 3)</h3>
         <p className="field-help">
-          Before the meeting, use <strong>Email IAEC review packs</strong> to send committee members
-          one merged PDF (meeting agenda plus each submitted Form B with protocol checklist). Use{" "}
-          <strong>Send invitation</strong> per row to notify the principal investigator separately.
+          Before the meeting, use <strong>Email IAEC review packs (ZIP)</strong> to email committee
+          members a ZIP containing the meeting agenda plus one numbered PDF per submitted protocol
+          (automatically split across emails if over 18 MB). Use <strong>Send invitation</strong>{" "}
+          per row to notify the principal investigator separately.
         </p>
         {assignedProjects.length === 0 ? (
           <p>No Form B protocols assigned to this meeting.</p>
@@ -354,7 +382,15 @@ export function IaecMeetingDetails() {
               disabled={sendingMemberPacks}
               onClick={() => void handleEmailIaecReviewPacks()}
             >
-              {sendingMemberPacks ? "Sending…" : "Email IAEC review packs"}
+              {sendingMemberPacks ? "Zipping & sending…" : "Email IAEC review packs (ZIP)"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={downloadingZip}
+              onClick={() => void handleDownloadReviewPackZip()}
+            >
+              {downloadingZip ? "Preparing ZIP…" : "Download review pack ZIP"}
             </button>
           </div>
           <table className="data-table">

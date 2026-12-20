@@ -1,7 +1,7 @@
 from dependencies.auth import get_current_user, require_any_role, require_iaec, user_role_names
 
 import smtplib
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from database.database import get_db
@@ -26,10 +26,13 @@ from crud.formb_documents import (
     render_project_certificate_pdf,
 )
 from crud.formb_email import (
+    build_submitted_protocols_zip,
     queue_form_b_meeting_invitation_email,
     queue_meeting_iaec_review_pack_email,
+    resolve_iaec_committee_recipient_emails,
     send_form_b_meeting_invitation_email,
     send_meeting_iaec_review_pack_email,
+    send_submitted_protocols_zip_email,
     validate_form_b_meeting_invitation_ready,
     validate_meeting_iaec_review_pack_ready,
 )
@@ -82,6 +85,7 @@ from schemas.schemas_formb import (
     FormBMeetingCertificateRead,
     FormBInvitationSendRead,
     MeetingIaecReviewPackSendRead,
+    SubmittedProtocolsZipEmailRequest,
 )
 
 router = APIRouter(prefix="/iaec", tags=["IAEC"])
@@ -483,6 +487,14 @@ def list_iaec_members(
     return list_members(db, active_only=active_only)
 
 
+@router.get("/member-emails")
+def get_iaec_member_emails(
+    db: Session = Depends(get_db),
+    _user=Depends(require_any_role("iaec", "admin")),
+):
+    return {"emails": resolve_iaec_committee_recipient_emails(db)}
+
+
 @router.post("/members", response_model=IAECMemberRead)
 def create_iaec_member(
     payload: IAECMemberCreate,
@@ -497,6 +509,7 @@ def create_iaec_member(
             db,
             full_name=payload.full_name,
             designation=payload.designation,
+            email=payload.email,
             display_order=payload.display_order,
             user_id=payload.user_id,
         )
@@ -512,7 +525,7 @@ def update_iaec_member(
     _user=Depends(require_any_role("iaec", "admin")),
 ):
     from crud.iaec_members import update_iaec_member as update_member
-    from crud.exceptions import CRUDNotFoundError
+    from crud.exceptions import CRUDNotFoundError, CRUDValidationError
 
     try:
         return update_member(
@@ -520,12 +533,16 @@ def update_iaec_member(
             member_id,
             full_name=payload.full_name,
             designation=payload.designation,
+            email=payload.email,
+            email_provided="email" in payload.model_fields_set,
             display_order=payload.display_order,
             active=payload.active,
             user_id=payload.user_id,
         )
     except CRUDNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/meeting/{meeting_id}/attendance", response_model=list[IAECMeetingAttendanceRead])
@@ -731,11 +748,104 @@ def send_meeting_iaec_review_packs(
 )
 def send_meeting_iaec_review_packs_sync(
     meeting_id: int,
+    payload: SubmittedProtocolsZipEmailRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     _user=Depends(require_iaec),
 ):
     try:
-        result = send_meeting_iaec_review_pack_email(db, meeting_id)
+        result = send_meeting_iaec_review_pack_email(
+            db,
+            meeting_id,
+            recipient_emails=payload.recipient_emails if payload else None,
+            custom_note=payload.note if payload else None,
+        )
+        return {"ok": True, **result}
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except smtplib.SMTPException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Email delivery failed: {exc}",
+        ) from exc
+
+
+@router.get("/meeting/{meeting_id}/review-pack-zip/download")
+def download_meeting_review_pack_zip(
+    meeting_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    from fastapi.responses import Response
+
+    try:
+        zip_bytes, filename, _labels = build_submitted_protocols_zip(db, meeting_id=meeting_id)
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/submitted-protocols/zip/download")
+def download_submitted_protocols_zip(
+    form_b_ids: str | None = Query(
+        default=None,
+        description="Optional comma-separated submitted Form B IDs (omit for all submitted protocols).",
+    ),
+    meeting_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    from fastapi.responses import Response
+
+    parsed_ids: list[int] | None = None
+    if form_b_ids:
+        try:
+            parsed_ids = [int(part.strip()) for part in form_b_ids.split(",") if part.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="form_b_ids must be comma-separated integers.") from exc
+
+    try:
+        zip_bytes, filename, _labels = build_submitted_protocols_zip(
+            db,
+            form_b_ids=parsed_ids,
+            meeting_id=meeting_id,
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/submitted-protocols/send-zip/sync",
+    response_model=MeetingIaecReviewPackSendRead,
+)
+def send_submitted_protocols_zip_sync(
+    payload: SubmittedProtocolsZipEmailRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    try:
+        result = send_submitted_protocols_zip_email(
+            db,
+            form_b_ids=payload.form_b_ids if payload else None,
+            meeting_id=payload.meeting_id if payload else None,
+            recipient_emails=payload.recipient_emails if payload else None,
+            custom_subject=payload.subject if payload else None,
+            custom_note=payload.note if payload else None,
+        )
         return {"ok": True, **result}
     except CRUDNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -3,11 +3,14 @@ import { useNavigate } from "react-router-dom";
 import {
   assignFormBMeeting,
   downloadMeetingSummaryPdf,
+  downloadSubmittedProtocolsZip,
   finalizeFormBApproval,
   generateFormBProtocolNumber,
   getFormBWithMeeting,
+  getIaecMemberEmails,
   getMeetings,
   sendFormBMeetingInvitation,
+  sendSubmittedProtocolsZipEmail,
   upsertFormBMeetingDecision,
 } from "../../api/iaecApi";
 import type {
@@ -55,6 +58,15 @@ export function IaecDashboard() {
   const [sendingInvitationId, setSendingInvitationId] = useState<number | null>(null);
   const [finalizingApprovalId, setFinalizingApprovalId] = useState<number | null>(null);
   const [downloadingMeetingId, setDownloadingMeetingId] = useState<number | null>(null);
+  const [selectedSubmittedIds, setSelectedSubmittedIds] = useState<number[]>([]);
+  const [downloadingSubmittedZip, setDownloadingSubmittedZip] = useState(false);
+  const [zipModalOpen, setZipModalOpen] = useState(false);
+  const [zipRecipientText, setZipRecipientText] = useState("");
+  const [zipSubject, setZipSubject] = useState("");
+  const [zipNote, setZipNote] = useState("");
+  const [zipSending, setZipSending] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+  const [zipStatusMessage, setZipStatusMessage] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -212,8 +224,110 @@ export function IaecDashboard() {
     [formBRows],
   );
 
+  const selectedSubmittedSet = useMemo(() => new Set(selectedSubmittedIds), [selectedSubmittedIds]);
+  const effectiveZipFormBIds = useMemo(() => {
+    const validSubmittedIds = new Set(submittedRows.map((row) => row.form_b_id));
+    return selectedSubmittedIds.filter((id) => validSubmittedIds.has(id));
+  }, [selectedSubmittedIds, submittedRows]);
+
+  const zipTargetCount =
+    effectiveZipFormBIds.length > 0 ? effectiveZipFormBIds.length : submittedRows.length;
+
+  function toggleSubmittedSelection(formBId: number) {
+    setSelectedSubmittedIds((prev) =>
+      prev.includes(formBId) ? prev.filter((id) => id !== formBId) : [...prev, formBId],
+    );
+  }
+
+  async function handleDownloadSubmittedZip() {
+    if (submittedRows.length === 0) return;
+    setDownloadingSubmittedZip(true);
+    setZipStatusMessage(null);
+    try {
+      const targetIds = effectiveZipFormBIds.length > 0 ? effectiveZipFormBIds : undefined;
+      const blob = await downloadSubmittedProtocolsZip(targetIds);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `IAEC_Submitted_Protocols_${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setZipStatusMessage(
+        `Downloaded ZIP containing ${zipTargetCount} submitted Form B protocol(s) (drafts excluded).`,
+      );
+    } catch (err) {
+      alert(getApiErrorMessage(err));
+    } finally {
+      setDownloadingSubmittedZip(false);
+    }
+  }
+
+  async function openEmailZipModal() {
+    setZipError(null);
+    setZipModalOpen(true);
+    try {
+      const emails = await getIaecMemberEmails();
+      setZipRecipientText(emails.join(", "));
+    } catch {
+      // Keep existing field value; user can still type recipient emails manually.
+    }
+  }
+
+  async function handleSendSubmittedZipEmail() {
+    const parsedRecipients = zipRecipientText
+      .replace(/;/g, ",")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (parsedRecipients.length === 0) {
+      setZipError(
+        "Enter at least one IAEC member email address, or add emails on the IAEC Members page.",
+      );
+      return;
+    }
+
+    setZipSending(true);
+    setZipError(null);
+    try {
+      const result = await sendSubmittedProtocolsZipEmail({
+        form_b_ids: effectiveZipFormBIds.length > 0 ? effectiveZipFormBIds : undefined,
+        recipient_emails: parsedRecipients,
+        subject: zipSubject.trim() || undefined,
+        note: zipNote.trim() || undefined,
+      });
+      const mb =
+        result.total_bytes && result.total_bytes > 0
+          ? ` (${(result.total_bytes / (1024 * 1024)).toFixed(2)} MB)`
+          : "";
+      const parts = result.email_count ?? result.attachment_count;
+      setZipModalOpen(false);
+      setZipSubject("");
+      setZipNote("");
+      setZipStatusMessage(
+        `ZIP emailed to ${result.sent_to.join(", ")} — ${parts} ZIP email(s), ${result.protocol_count} submitted protocol(s)${mb}.`,
+      );
+    } catch (err) {
+      setZipError(getApiErrorMessage(err));
+    } finally {
+      setZipSending(false);
+    }
+  }
+
   const reviewColumns = useMemo<TableColumn<FormBWithMeeting>[]>(
     () => [
+      {
+        header: "Select",
+        cell: (row) => (
+          <input
+            type="checkbox"
+            aria-label={`Select Form B #${row.form_b_id}`}
+            checked={selectedSubmittedSet.has(row.form_b_id)}
+            onChange={() => toggleSubmittedSelection(row.form_b_id)}
+          />
+        ),
+      },
       { header: "Form B ID", cell: (row) => row.form_b_id },
       { header: "Project", cell: (row) => row.project_title },
       { header: "Form B date", cell: (row) => formatDisplayDate(row.form_b_date) },
@@ -287,7 +401,7 @@ export function IaecDashboard() {
         ),
       },
     ],
-    [meetings, sendingInvitationId, finalizingApprovalId],
+    [meetings, sendingInvitationId, finalizingApprovalId, selectedSubmittedSet],
   );
 
   return (
@@ -309,14 +423,48 @@ export function IaecDashboard() {
         <>
           <section className="dashboard-section">
             <div className="section-toolbar">
-              <h3>Submitted Form B (IAEC review queue)</h3>
-              <button type="button" className="btn" onClick={() => navigate("/iaec/meetings/new")}>
+              <h3>Submitted Form B (IAEC review queue — {submittedRows.length})</h3>
+              <button
+                type="button"
+                className="btn"
+                disabled={submittedRows.length === 0}
+                onClick={() => void openEmailZipModal()}
+              >
+                Email ZIP to IAEC members ({effectiveZipFormBIds.length > 0 ? `${zipTargetCount} selected` : `All ${zipTargetCount}`})
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={submittedRows.length === 0 || downloadingSubmittedZip}
+                onClick={() => void handleDownloadSubmittedZip()}
+              >
+                {downloadingSubmittedZip
+                  ? "Preparing ZIP…"
+                  : `Download ZIP (${effectiveZipFormBIds.length > 0 ? `${zipTargetCount} selected` : `All ${zipTargetCount}`})`}
+              </button>
+              {submittedRows.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    setSelectedSubmittedIds(
+                      effectiveZipFormBIds.length === submittedRows.length
+                        ? []
+                        : submittedRows.map((r) => r.form_b_id),
+                    )
+                  }
+                >
+                  {effectiveZipFormBIds.length === submittedRows.length ? "Clear selection" : "Select all"}
+                </button>
+              ) : null}
+              <button type="button" className="btn-secondary" onClick={() => navigate("/iaec/meetings/new")}>
                 + New meeting
               </button>
               <button type="button" className="btn-secondary" onClick={() => navigate("/iaec/members")}>
                 IAEC members
               </button>
             </div>
+            {zipStatusMessage ? <p className="muted-text">{zipStatusMessage}</p> : null}
             <DataTable
               columns={reviewColumns}
               rows={submittedRows}
@@ -380,6 +528,95 @@ export function IaecDashboard() {
           </section>
         </>
       )}
+
+      {zipModalOpen ? (
+        <div className="modal-overlay" onClick={() => !zipSending && setZipModalOpen(false)}>
+          <div
+            className="modal-panel"
+            role="dialog"
+            aria-labelledby="email-zip-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="modal-header">
+              <div>
+                <h3 id="email-zip-title">Email submitted Form B ZIP to IAEC members</h3>
+                <p>
+                  Includes {zipTargetCount} submitted protocol(s) + index PDF. Incomplete drafts are
+                  automatically excluded. Large ZIPs (&gt;18 MB) are automatically split into
+                  multiple Part emails.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary btn-small"
+                disabled={zipSending}
+                onClick={() => setZipModalOpen(false)}
+              >
+                Close
+              </button>
+            </header>
+
+            <div className="modal-body form-grid">
+              <label className="full-width">
+                IAEC member email addresses (comma-separated)
+                <textarea
+                  rows={3}
+                  value={zipRecipientText}
+                  onChange={(e) => setZipRecipientText(e.target.value)}
+                  placeholder="chair@lmcp.ac.in, nominee@example.org, vet@example.org"
+                />
+                <span className="field-help">
+                  Pre-filled from{" "}
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => navigate("/iaec/members")}
+                  >
+                    IAEC members
+                  </button>{" "}
+                  (and <code>IAEC_MEMBER_EMAILS</code>). You can edit the list for this send.
+                </span>
+              </label>
+              <label className="full-width">
+                Subject (optional)
+                <input
+                  value={zipSubject}
+                  onChange={(e) => setZipSubject(e.target.value)}
+                  placeholder="Leave blank for automatic IAEC subject with count and date"
+                />
+              </label>
+              <label className="full-width">
+                Note for IAEC members (optional)
+                <textarea
+                  rows={3}
+                  value={zipNote}
+                  onChange={(e) => setZipNote(e.target.value)}
+                  placeholder="e.g. Please review before Tuesday's IAEC meeting at 11:00 AM."
+                />
+              </label>
+              {zipError ? <p className="error-text full-width">{zipError}</p> : null}
+              <div className="modal-actions full-width">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={zipSending}
+                  onClick={() => setZipModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={zipSending}
+                  onClick={() => void handleSendSubmittedZipEmail()}
+                >
+                  {zipSending ? "Creating ZIP & emailing…" : `Send ZIP (${zipTargetCount} protocol(s))`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {decisionRow ? (
         <div className="modal-overlay" onClick={closeDecisionPanel}>

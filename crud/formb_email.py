@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from datetime import date
+from io import BytesIO
 import logging
 import os
+import re
 import smtplib
 from types import SimpleNamespace
+import zipfile
 
 from email.message import EmailMessage
 from sqlalchemy import func
@@ -17,7 +21,10 @@ from crud.formb_internal import (
     get_meeting_form_b_summary,
 )
 from crud.formb_pdf_bundle import render_form_b_complete_pdf
-from crud.iaec_meeting_review_checklist_pdf import render_iaec_meeting_review_agenda_pdf
+from crud.iaec_meeting_review_checklist_pdf import (
+    render_iaec_meeting_review_agenda_pdf,
+    render_submitted_protocols_index_pdf,
+)
 from crud.iaec_members import list_iaec_members
 from database.database import SessionLocal
 from database.lmcpafm_models import FormB, FormBInvestigator, IAECMeeting, IAECProject
@@ -27,6 +34,8 @@ from utils.date_format import format_display_date
 from utils.pdf_merge import merge_pdf_documents
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_ZIP_EMAIL_MB = 18
 
 
 def _build_meeting_invitation_email_subject(context) -> str:
@@ -121,10 +130,17 @@ def _send_email_with_attachments(
     msg.set_content(body)
 
     for attachment_bytes, attachment_filename in attachments:
+        lower_name = attachment_filename.lower()
+        if lower_name.endswith(".zip"):
+            maintype, subtype = "application", "zip"
+        elif lower_name.endswith(".pdf"):
+            maintype, subtype = "application", "pdf"
+        else:
+            maintype, subtype = "application", "octet-stream"
         msg.add_attachment(
             attachment_bytes,
-            maintype="application",
-            subtype="pdf",
+            maintype=maintype,
+            subtype=subtype,
             filename=attachment_filename,
         )
 
@@ -357,43 +373,283 @@ def queue_form_b_meeting_invitation_email(background_tasks, form_b_id: int) -> N
 
 
 def resolve_iaec_committee_recipient_emails(db: Session) -> list[str]:
-    """Emails for IAEC members (roster user accounts + optional IAEC_MEMBER_EMAILS env)."""
+    """Emails for IAEC members (member email, linked user accounts, and optional IAEC_MEMBER_EMAILS env)."""
     seen: set[str] = set()
     ordered: list[str] = []
 
-    for member in list_iaec_members(db, active_only=True):
-        if not member.user_id:
-            continue
-        email = _email_for_user_id(db, member.user_id)
+    def _add(raw_email: str | None) -> None:
+        email = (raw_email or "").strip()
         if email and email.lower() not in seen:
             seen.add(email.lower())
             ordered.append(email)
 
+    for member in list_iaec_members(db, active_only=True):
+        _add(getattr(member, "email", None))
+        if member.user_id:
+            _add(_email_for_user_id(db, member.user_id))
+
     extra = os.getenv("IAEC_MEMBER_EMAILS", "")
     for part in extra.replace(";", ",").split(","):
-        email = part.strip()
-        if email and email.lower() not in seen:
-            seen.add(email.lower())
-            ordered.append(email)
+        _add(part)
 
     return ordered
 
 
-def _build_meeting_iaec_review_pack_subject(meeting: IAECMeeting) -> str:
+def _max_zip_email_bytes() -> int:
+    raw = os.getenv("IAEC_EMAIL_MAX_ATTACHMENT_MB", str(DEFAULT_MAX_ZIP_EMAIL_MB)).strip()
+    try:
+        mb = float(raw)
+        if mb <= 0:
+            mb = float(DEFAULT_MAX_ZIP_EMAIL_MB)
+    except ValueError:
+        mb = float(DEFAULT_MAX_ZIP_EMAIL_MB)
+    return int(mb * 1024 * 1024)
+
+
+def _safe_zip_slug(text: str, max_len: int = 48) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", (text or "").strip()).strip("_")
+    if not cleaned:
+        return "Protocol"
+    return cleaned[:max_len].rstrip("_") or "Protocol"
+
+
+def _build_zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for arcname, payload in entries:
+            zf.writestr(arcname, payload)
+    return buf.getvalue()
+
+
+def _pack_entries_into_zips(
+    index_entry: tuple[str, bytes] | None,
+    protocol_entries: list[tuple[str, bytes, str]],
+    *,
+    base_name: str,
+    max_bytes: int | None = None,
+) -> list[tuple[bytes, str, list[str]]]:
+    """Pack index + protocol PDFs into one ZIP, or auto-split into Part 1..N ZIPs if over max_bytes.
+
+    Each element in protocol_entries is (arcname, pdf_bytes, display_label).
+    Returns list of (zip_bytes, zip_filename, included_protocol_labels).
+    """
+    limit = max_bytes if max_bytes is not None else _max_zip_email_bytes()
+    all_entries: list[tuple[str, bytes]] = []
+    if index_entry is not None:
+        all_entries.append(index_entry)
+    all_entries.extend((arcname, pdf_bytes) for arcname, pdf_bytes, _ in protocol_entries)
+
+    single_zip = _build_zip_bytes(all_entries)
+    all_labels = [label for _, _, label in protocol_entries]
+    if len(single_zip) <= limit or len(protocol_entries) <= 1:
+        return [(single_zip, f"{base_name}.zip", all_labels)]
+
+    # Split across multiple ZIPs so each email stays within SMTP attachment size limits.
+    chunks: list[tuple[list[tuple[str, bytes]], list[str]]] = []
+    current_files: list[tuple[str, bytes]] = [index_entry] if index_entry is not None else []
+    current_labels: list[str] = []
+
+    for arcname, pdf_bytes, label in protocol_entries:
+        candidate_files = [*current_files, (arcname, pdf_bytes)]
+        candidate_zip = _build_zip_bytes(candidate_files)
+        if current_labels and len(candidate_zip) > limit:
+            chunks.append((current_files, current_labels))
+            current_files = [(arcname, pdf_bytes)]
+            current_labels = [label]
+        else:
+            current_files = candidate_files
+            current_labels.append(label)
+
+    if current_labels:
+        chunks.append((current_files, current_labels))
+
+    total_parts = len(chunks)
+    if total_parts == 1:
+        return [(_build_zip_bytes(chunks[0][0]), f"{base_name}.zip", chunks[0][1])]
+
+    return [
+        (
+            _build_zip_bytes(files),
+            f"{base_name}_Part_{idx}_of_{total_parts}.zip",
+            labels,
+        )
+        for idx, (files, labels) in enumerate(chunks, start=1)
+    ]
+
+
+def _normalize_explicit_recipients(recipient_emails: list[str] | None) -> list[str]:
+    if not recipient_emails:
+        return []
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in recipient_emails:
+        for part in str(raw or "").replace(";", ",").split(","):
+            email = part.strip()
+            if not email:
+                continue
+            if "@" not in email or "." not in email.split("@", 1)[-1]:
+                raise CRUDValidationError(f"Invalid recipient email address: {email}")
+            if email.lower() not in seen:
+                seen.add(email.lower())
+                ordered.append(email)
+    return ordered
+
+
+def _load_submitted_protocol_rows(
+    db: Session,
+    *,
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+) -> list[dict]:
+    """Return metadata dicts strictly for submitted Form B records (never drafts)."""
+    if meeting_id is not None:
+        meeting = db.query(IAECMeeting).filter(IAECMeeting.id == meeting_id).first()
+        if meeting is None:
+            raise CRUDNotFoundError("Meeting not found.")
+        rows = get_meeting_form_b_summary(db, meeting_id)
+        if not rows:
+            raise CRUDValidationError("Assign at least one submitted Form B to this meeting first.")
+        unsubmitted = []
+        filtered: list[dict] = []
+        requested = set(form_b_ids) if form_b_ids else None
+        for row in rows:
+            if requested is not None and row["form_b_id"] not in requested:
+                continue
+            form_b = db.query(FormB).filter(FormB.id == row["form_b_id"]).first()
+            if form_b is None or form_b.submitted_at is None:
+                unsubmitted.append(row.get("project_title") or f"Form B #{row['form_b_id']}")
+                continue
+            filtered.append({**row, "submitted_at": form_b.submitted_at})
+        if unsubmitted:
+            raise CRUDValidationError(
+                "All assigned Form B records must be fully submitted before creating the review pack. "
+                f"Pending: {', '.join(unsubmitted)}"
+            )
+        if not filtered:
+            raise CRUDValidationError("No submitted Form B protocols matched the selection.")
+        return filtered
+
+    query = (
+        db.query(FormB, IAECProject)
+        .join(IAECProject, IAECProject.id == FormB.project_id)
+        .filter(FormB.submitted_at.isnot(None))
+        .order_by(FormB.submitted_at.desc(), FormB.id.desc())
+    )
+    if form_b_ids:
+        unique_ids = list(dict.fromkeys(int(fid) for fid in form_b_ids))
+        draft_check = (
+            db.query(FormB, IAECProject)
+            .join(IAECProject, IAECProject.id == FormB.project_id)
+            .filter(FormB.id.in_(unique_ids), FormB.submitted_at.is_(None))
+            .all()
+        )
+        if draft_check:
+            names = [proj.title or f"Form B #{fb.id}" for fb, proj in draft_check]
+            raise CRUDValidationError(
+                f"Incomplete drafts cannot be emailed to IAEC members: {', '.join(names)}"
+            )
+        query = query.filter(FormB.id.in_(unique_ids))
+
+    pairs = query.all()
+    if not pairs:
+        raise CRUDValidationError("No submitted Form B protocols found.")
+
+    results: list[dict] = []
+    for form_b, project in pairs:
+        results.append(
+            {
+                "form_b_id": form_b.id,
+                "project_id": project.id,
+                "project_title": project.title,
+                "investigator_name": project.investigator_name,
+                "protocol_number": project.protocol_number,
+                "submitted_at": form_b.submitted_at,
+                "meeting_id": form_b.meeting_id,
+            }
+        )
+    return results
+
+
+def _build_protocol_pdf_entries(
+    db: Session,
+    rows: list[dict],
+) -> list[tuple[str, bytes, str]]:
+    entries: list[tuple[str, bytes, str]] = []
+    for idx, row in enumerate(rows, start=1):
+        label = row.get("protocol_number") or row.get("project_title") or f"Form B #{row['form_b_id']}"
+        slug = _safe_zip_slug(str(row.get("protocol_number") or row.get("project_title") or f"FormB_{row['form_b_id']}"))
+        arcname = f"{idx:02d}_FormB_{row['form_b_id']}_{slug}.pdf"
+        pdf_bytes = render_form_b_complete_pdf(db, row["project_id"], include_iaec_checklist=True)
+        entries.append((arcname, pdf_bytes, str(label)))
+    return entries
+
+
+def build_submitted_protocols_zip(
+    db: Session,
+    *,
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+) -> tuple[bytes, str, list[str]]:
+    """Build a single ZIP containing an index/agenda PDF + one complete PDF per submitted protocol."""
+    rows = _load_submitted_protocol_rows(db, form_b_ids=form_b_ids, meeting_id=meeting_id)
+    if meeting_id is not None:
+        meeting = db.query(IAECMeeting).filter(IAECMeeting.id == meeting_id).first()
+        meeting_label = (meeting.meeting_number or str(meeting.id)).replace("/", "_") if meeting else str(meeting_id)
+        index_entry = (
+            "00_Meeting_Review_Agenda.pdf",
+            render_iaec_meeting_review_agenda_pdf(db, meeting_id),
+        )
+        filename = f"IAEC_Meeting_{meeting_label}_Review_Pack.zip"
+    else:
+        today_label = format_display_date(date.today())
+        index_entry = (
+            "00_Submitted_Protocols_Index.pdf",
+            render_submitted_protocols_index_pdf(db, rows, generated_label=today_label),
+        )
+        filename = f"IAEC_Submitted_Protocols_{date.today().isoformat()}.zip"
+
+    protocol_entries = _build_protocol_pdf_entries(db, rows)
+    all_files = [index_entry, *((arc, data) for arc, data, _ in protocol_entries)]
+    labels = [label for _, _, label in protocol_entries]
+    return _build_zip_bytes(all_files), filename, labels
+
+
+def _build_meeting_iaec_review_pack_subject(
+    meeting: IAECMeeting,
+    *,
+    part_index: int = 1,
+    total_parts: int = 1,
+) -> str:
     label = (meeting.meeting_number or str(meeting.id)).strip()
     date_text = format_display_date(meeting.date)
-    return f"IAEC meeting {label} — Form B review packs ({date_text})"
+    part_suffix = f" [Part {part_index}/{total_parts}]" if total_parts > 1 else ""
+    return f"IAEC meeting {label} — Form B review packs ZIP ({date_text}){part_suffix}"
 
 
-def _build_meeting_iaec_review_pack_body(meeting: IAECMeeting, protocol_labels: list[str]) -> str:
+def _build_meeting_iaec_review_pack_body(
+    meeting: IAECMeeting,
+    protocol_labels: list[str],
+    *,
+    part_index: int = 1,
+    total_parts: int = 1,
+    custom_note: str | None = None,
+) -> str:
     lines = [
         "Dear IAEC member,",
         "",
-        "Please review the attached Form B protocols scheduled for the upcoming IAEC meeting.",
+        "Please find attached the ZIP archive of submitted Form B protocols scheduled for the upcoming IAEC meeting.",
+    ]
+    if total_parts > 1:
+        lines.append(
+            f"(This is Part {part_index} of {total_parts}, split automatically so every attachment stays within email size limits.)"
+        )
+    if custom_note and custom_note.strip():
+        lines.extend(["", custom_note.strip()])
+    lines.extend([
         "",
         "Meeting details:",
         f"- Date: {format_display_date(meeting.date)}",
-    ]
+    ])
     if meeting.meeting_time:
         lines.append(f"- Time: {meeting.meeting_time}")
     if meeting.venue:
@@ -402,11 +658,12 @@ def _build_meeting_iaec_review_pack_body(meeting: IAECMeeting, protocol_labels: 
         lines.append(f"- Meeting number: {meeting.meeting_number}")
     lines.extend([
         "",
-        "Attached is one PDF in this order:",
-        "1. Meeting review agenda (checklist for all protocols on this meeting)",
+        "Files inside the attached ZIP:",
     ])
-    for index, label in enumerate(protocol_labels, start=2):
-        lines.append(f"{index}. Form B review pack — {label} (IAEC checklist + submitted Form B bundle)")
+    if part_index == 1:
+        lines.append("0. 00_Meeting_Review_Agenda.pdf (review agenda & checklist summary)")
+    for index, label in enumerate(protocol_labels, start=1):
+        lines.append(f"{index}. {label} (IAEC checklist + Form B application + Annexure I + funding proof)")
     lines.extend([
         "",
         "Regards,",
@@ -415,30 +672,72 @@ def _build_meeting_iaec_review_pack_body(meeting: IAECMeeting, protocol_labels: 
     return "\n".join(lines)
 
 
-def validate_meeting_iaec_review_pack_ready(db: Session, meeting_id: int) -> IAECMeeting:
+def _build_submitted_zip_email_subject(
+    protocol_count: int,
+    *,
+    custom_subject: str | None = None,
+    part_index: int = 1,
+    total_parts: int = 1,
+) -> str:
+    base = (custom_subject or "").strip() or (
+        f"IAEC Review — Submitted Form B Protocols ZIP ({protocol_count} protocol(s), {format_display_date(date.today())})"
+    )
+    if total_parts > 1:
+        return f"{base} [Part {part_index}/{total_parts}]"
+    return base
+
+
+def _build_submitted_zip_email_body(
+    protocol_labels: list[str],
+    *,
+    part_index: int = 1,
+    total_parts: int = 1,
+    custom_note: str | None = None,
+) -> str:
+    lines = [
+        "Dear IAEC member,",
+        "",
+        "Please find attached the ZIP archive containing all submitted Form B protocols for IAEC review (incomplete drafts are excluded).",
+    ]
+    if total_parts > 1:
+        lines.append(
+            f"(This is Part {part_index} of {total_parts}, split automatically so every attachment stays within email size limits.)"
+        )
+    if custom_note and custom_note.strip():
+        lines.extend(["", custom_note.strip()])
+    lines.extend([
+        "",
+        "Files inside the attached ZIP:",
+    ])
+    if part_index == 1:
+        lines.append("0. 00_Submitted_Protocols_Index.pdf (summary table of all submitted protocols)")
+    for index, label in enumerate(protocol_labels, start=1):
+        lines.append(f"{index}. {label} (IAEC checklist + Form B application + Annexure I + funding proof)")
+    lines.extend([
+        "",
+        "Regards,",
+        "IAEC Office",
+    ])
+    return "\n".join(lines)
+
+
+def validate_meeting_iaec_review_pack_ready(
+    db: Session,
+    meeting_id: int,
+    *,
+    recipient_emails: list[str] | None = None,
+) -> IAECMeeting:
     meeting = db.query(IAECMeeting).filter(IAECMeeting.id == meeting_id).first()
     if meeting is None:
         raise CRUDNotFoundError("Meeting not found.")
 
-    rows = get_meeting_form_b_summary(db, meeting_id)
-    if not rows:
-        raise CRUDValidationError("Assign at least one Form B to this meeting before emailing review packs.")
+    _load_submitted_protocol_rows(db, meeting_id=meeting_id)
 
-    unsubmitted = []
-    for row in rows:
-        form_b = db.query(FormB).filter(FormB.id == row["form_b_id"]).first()
-        if form_b is None or form_b.submitted_at is None:
-            unsubmitted.append(row.get("project_title") or f"Form B #{row['form_b_id']}")
-    if unsubmitted:
+    recipients = _normalize_explicit_recipients(recipient_emails) or resolve_iaec_committee_recipient_emails(db)
+    if not recipients:
         raise CRUDValidationError(
-            "All assigned Form B records must be fully submitted before emailing IAEC review packs. "
-            f"Pending: {', '.join(unsubmitted)}"
-        )
-
-    if not resolve_iaec_committee_recipient_emails(db):
-        raise CRUDValidationError(
-            "No IAEC member email addresses found. Link IAEC members to user accounts with email, "
-            "or set IAEC_MEMBER_EMAILS in the backend environment (comma-separated)."
+            "No IAEC member email addresses found. Add emails on the IAEC Members page, "
+            "link IAEC members to user accounts, or set IAEC_MEMBER_EMAILS in the backend environment."
         )
     if not os.getenv("IAEC_SMTP_HOST") or not os.getenv("IAEC_SENDER_EMAIL"):
         raise CRUDValidationError(
@@ -447,34 +746,130 @@ def validate_meeting_iaec_review_pack_ready(db: Session, meeting_id: int) -> IAE
     return meeting
 
 
-def send_meeting_iaec_review_pack_email(db: Session, meeting_id: int) -> dict:
-    meeting = validate_meeting_iaec_review_pack_ready(db, meeting_id)
-    rows = get_meeting_form_b_summary(db, meeting_id)
-    recipients = resolve_iaec_committee_recipient_emails(db)
+def send_meeting_iaec_review_pack_email(
+    db: Session,
+    meeting_id: int,
+    *,
+    recipient_emails: list[str] | None = None,
+    custom_note: str | None = None,
+) -> dict:
+    meeting = validate_meeting_iaec_review_pack_ready(
+        db,
+        meeting_id,
+        recipient_emails=recipient_emails,
+    )
+    rows = _load_submitted_protocol_rows(db, meeting_id=meeting_id)
+    recipients = _normalize_explicit_recipients(recipient_emails) or resolve_iaec_committee_recipient_emails(db)
 
     meeting_label = (meeting.meeting_number or str(meeting.id)).replace("/", "_")
-    pdf_parts: list[bytes] = [render_iaec_meeting_review_agenda_pdf(db, meeting_id)]
+    index_entry = (
+        "00_Meeting_Review_Agenda.pdf",
+        render_iaec_meeting_review_agenda_pdf(db, meeting_id),
+    )
+    protocol_entries = _build_protocol_pdf_entries(db, rows)
+    zip_parts = _pack_entries_into_zips(
+        index_entry,
+        protocol_entries,
+        base_name=f"IAEC_Meeting_{meeting_label}_Review_Pack",
+    )
 
-    protocol_labels: list[str] = []
-    for row in rows:
-        label = row.get("protocol_number") or row.get("project_title") or f"Form B #{row['form_b_id']}"
-        protocol_labels.append(str(label))
-        pdf_parts.append(
-            render_form_b_complete_pdf(db, row["project_id"], include_iaec_checklist=True)
+    total_parts = len(zip_parts)
+    total_bytes = 0
+    for part_idx, (zip_bytes, zip_filename, part_labels) in enumerate(zip_parts, start=1):
+        total_bytes += len(zip_bytes)
+        subject = _build_meeting_iaec_review_pack_subject(
+            meeting,
+            part_index=part_idx,
+            total_parts=total_parts,
         )
+        body = _build_meeting_iaec_review_pack_body(
+            meeting,
+            part_labels,
+            part_index=part_idx,
+            total_parts=total_parts,
+            custom_note=custom_note,
+        )
+        _send_email_with_attachments(recipients, subject, body, [(zip_bytes, zip_filename)])
 
-    merged_pdf = merge_pdf_documents(*pdf_parts)
-    attachment_filename = f"IAEC_Meeting_{meeting_label}_Review_Pack.pdf"
-
-    subject = _build_meeting_iaec_review_pack_subject(meeting)
-    body = _build_meeting_iaec_review_pack_body(meeting, protocol_labels)
-    _send_email_with_attachments(recipients, subject, body, [(merged_pdf, attachment_filename)])
-
+    all_labels = [label for _, _, label in protocol_entries]
     return {
         "sent_to": recipients,
-        "attachment_count": 1,
+        "attachment_count": total_parts,
+        "email_count": total_parts,
         "protocol_count": len(rows),
-        "protocols": protocol_labels,
+        "protocols": all_labels,
+        "total_bytes": total_bytes,
+    }
+
+
+def send_submitted_protocols_zip_email(
+    db: Session,
+    *,
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+    recipient_emails: list[str] | None = None,
+    custom_subject: str | None = None,
+    custom_note: str | None = None,
+) -> dict:
+    """Create ZIP(s) of submitted Form B protocols (never drafts) and email them to IAEC members."""
+    if meeting_id is not None and not form_b_ids and not custom_subject:
+        return send_meeting_iaec_review_pack_email(
+            db,
+            meeting_id,
+            recipient_emails=recipient_emails,
+            custom_note=custom_note,
+        )
+
+    rows = _load_submitted_protocol_rows(db, form_b_ids=form_b_ids, meeting_id=meeting_id)
+    recipients = _normalize_explicit_recipients(recipient_emails) or resolve_iaec_committee_recipient_emails(db)
+    if not recipients:
+        raise CRUDValidationError(
+            "No IAEC member email addresses found. Add emails on the IAEC Members page, "
+            "enter recipient emails before sending, or set IAEC_MEMBER_EMAILS in the backend environment."
+        )
+    if not os.getenv("IAEC_SMTP_HOST") or not os.getenv("IAEC_SENDER_EMAIL"):
+        raise CRUDValidationError(
+            "Email settings are not configured. Set IAEC_SMTP_HOST and IAEC_SENDER_EMAIL in the backend environment."
+        )
+
+    today_label = format_display_date(date.today())
+    index_entry = (
+        "00_Submitted_Protocols_Index.pdf",
+        render_submitted_protocols_index_pdf(db, rows, generated_label=today_label),
+    )
+    protocol_entries = _build_protocol_pdf_entries(db, rows)
+    zip_parts = _pack_entries_into_zips(
+        index_entry,
+        protocol_entries,
+        base_name=f"IAEC_Submitted_Protocols_{date.today().isoformat()}",
+    )
+
+    total_parts = len(zip_parts)
+    total_bytes = 0
+    for part_idx, (zip_bytes, zip_filename, part_labels) in enumerate(zip_parts, start=1):
+        total_bytes += len(zip_bytes)
+        subject = _build_submitted_zip_email_subject(
+            len(rows),
+            custom_subject=custom_subject,
+            part_index=part_idx,
+            total_parts=total_parts,
+        )
+        body = _build_submitted_zip_email_body(
+            part_labels,
+            part_index=part_idx,
+            total_parts=total_parts,
+            custom_note=custom_note,
+        )
+        _send_email_with_attachments(recipients, subject, body, [(zip_bytes, zip_filename)])
+
+    all_labels = [label for _, _, label in protocol_entries]
+    return {
+        "sent_to": recipients,
+        "attachment_count": total_parts,
+        "email_count": total_parts,
+        "protocol_count": len(rows),
+        "protocols": all_labels,
+        "total_bytes": total_bytes,
     }
 
 
