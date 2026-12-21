@@ -29,12 +29,14 @@ from crud.formb_email import (
     build_submitted_protocols_zip,
     queue_form_b_meeting_invitation_email,
     queue_meeting_iaec_review_pack_email,
+    queue_submitted_protocols_zip_email,
     resolve_iaec_committee_recipient_emails,
     send_form_b_meeting_invitation_email,
     send_meeting_iaec_review_pack_email,
     send_submitted_protocols_zip_email,
     validate_form_b_meeting_invitation_ready,
     validate_meeting_iaec_review_pack_ready,
+    validate_submitted_protocols_zip_email_ready,
 )
 from crud.experiment_group_assignment import assign_animals_to_group, get_group_assignment_summary
 from crud.experiment_group_management import delete_experiment_group, update_experiment_group
@@ -729,13 +731,33 @@ def send_form_b_meeting_invitation_sync(
 def send_meeting_iaec_review_packs(
     meeting_id: int,
     background_tasks: BackgroundTasks,
+    payload: SubmittedProtocolsZipEmailRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     _user=Depends(require_iaec),
 ):
     try:
-        validate_meeting_iaec_review_pack_ready(db, meeting_id)
-        queue_meeting_iaec_review_pack_email(background_tasks, meeting_id)
-        return {"ok": True, "queued": True}
+        meeting = validate_meeting_iaec_review_pack_ready(
+            db,
+            meeting_id,
+            recipient_emails=payload.recipient_emails if payload else None,
+        )
+        rows = validate_submitted_protocols_zip_email_ready(
+            db,
+            meeting_id=meeting.id,
+            recipient_emails=payload.recipient_emails if payload else None,
+        )
+        queue_meeting_iaec_review_pack_email(
+            background_tasks,
+            meeting_id,
+            recipient_emails=payload.recipient_emails if payload else None,
+            custom_note=payload.note if payload else None,
+        )
+        return {
+            "ok": True,
+            "queued": True,
+            "sent_to": rows["sent_to"],
+            "protocol_count": rows["protocol_count"],
+        }
     except CRUDNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except CRUDValidationError as exc:
@@ -822,6 +844,43 @@ def download_submitted_protocols_zip(
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/submitted-protocols/send-zip",
+    response_model=MeetingIaecReviewPackSendRead,
+)
+def queue_submitted_protocols_zip(
+    background_tasks: BackgroundTasks,
+    payload: SubmittedProtocolsZipEmailRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    try:
+        ready = validate_submitted_protocols_zip_email_ready(
+            db,
+            form_b_ids=payload.form_b_ids if payload else None,
+            meeting_id=payload.meeting_id if payload else None,
+            recipient_emails=payload.recipient_emails if payload else None,
+        )
+        queue_submitted_protocols_zip_email(
+            background_tasks,
+            form_b_ids=payload.form_b_ids if payload else None,
+            meeting_id=payload.meeting_id if payload else None,
+            recipient_emails=payload.recipient_emails if payload else None,
+            custom_subject=payload.subject if payload else None,
+            custom_note=payload.note if payload else None,
+        )
+        return {
+            "ok": True,
+            "queued": True,
+            "sent_to": ready["sent_to"],
+            "protocol_count": ready["protocol_count"],
+        }
     except CRUDNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except CRUDValidationError as exc:

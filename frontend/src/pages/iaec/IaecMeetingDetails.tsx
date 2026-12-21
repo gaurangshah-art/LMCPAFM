@@ -181,13 +181,8 @@ export function IaecMeetingDetails() {
     setActionMessage(null);
     try {
       const result = await sendMeetingIaecReviewPacks(Number(meetingId));
-      const mb =
-        result.total_bytes && result.total_bytes > 0
-          ? ` (${(result.total_bytes / (1024 * 1024)).toFixed(2)} MB)`
-          : "";
-      const parts = result.email_count ?? result.attachment_count;
       setActionMessage(
-        `Review pack ZIP sent to ${result.sent_to.join(", ")} — ${parts} ZIP email(s), ${result.protocol_count} submitted protocol(s)${mb}.`,
+        `Review pack ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes; check the IAEC mailbox Sent folder if needed.`,
       );
     } catch (error) {
       setActionMessage(getApiErrorMessage(error));

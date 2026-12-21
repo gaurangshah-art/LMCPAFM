@@ -297,16 +297,11 @@ export function IaecDashboard() {
         subject: zipSubject.trim() || undefined,
         note: zipNote.trim() || undefined,
       });
-      const mb =
-        result.total_bytes && result.total_bytes > 0
-          ? ` (${(result.total_bytes / (1024 * 1024)).toFixed(2)} MB)`
-          : "";
-      const parts = result.email_count ?? result.attachment_count;
       setZipModalOpen(false);
       setZipSubject("");
       setZipNote("");
       setZipStatusMessage(
-        `ZIP emailed to ${result.sent_to.join(", ")} — ${parts} ZIP email(s), ${result.protocol_count} submitted protocol(s)${mb}.`,
+        `ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes; check the IAEC mailbox Sent folder if needed.`,
       );
     } catch (err) {
       setZipError(getApiErrorMessage(err));

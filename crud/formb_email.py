@@ -802,6 +802,44 @@ def send_meeting_iaec_review_pack_email(
     }
 
 
+def validate_submitted_protocols_zip_email_ready(
+    db: Session,
+    *,
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+    recipient_emails: list[str] | None = None,
+) -> dict:
+    """Validate recipients, SMTP, and submitted-only selection before queueing a ZIP email."""
+    if meeting_id is not None and not form_b_ids:
+        validate_meeting_iaec_review_pack_ready(
+            db,
+            meeting_id,
+            recipient_emails=recipient_emails,
+        )
+        rows = _load_submitted_protocol_rows(db, meeting_id=meeting_id)
+        recipients = _normalize_explicit_recipients(recipient_emails) or resolve_iaec_committee_recipient_emails(db)
+        return {
+            "protocol_count": len(rows),
+            "sent_to": recipients,
+        }
+
+    rows = _load_submitted_protocol_rows(db, form_b_ids=form_b_ids, meeting_id=meeting_id)
+    recipients = _normalize_explicit_recipients(recipient_emails) or resolve_iaec_committee_recipient_emails(db)
+    if not recipients:
+        raise CRUDValidationError(
+            "No IAEC member email addresses found. Add emails on the IAEC Members page, "
+            "enter recipient emails before sending, or set IAEC_MEMBER_EMAILS in the backend environment."
+        )
+    if not os.getenv("IAEC_SMTP_HOST") or not os.getenv("IAEC_SENDER_EMAIL"):
+        raise CRUDValidationError(
+            "Email settings are not configured. Set IAEC_SMTP_HOST and IAEC_SENDER_EMAIL in the backend environment."
+        )
+    return {
+        "protocol_count": len(rows),
+        "sent_to": recipients,
+    }
+
+
 def send_submitted_protocols_zip_email(
     db: Session,
     *,
@@ -873,10 +911,19 @@ def send_submitted_protocols_zip_email(
     }
 
 
-def _send_meeting_review_pack_background(meeting_id: int) -> None:
+def _send_meeting_review_pack_background(
+    meeting_id: int,
+    recipient_emails: list[str] | None = None,
+    custom_note: str | None = None,
+) -> None:
     db = SessionLocal()
     try:
-        send_meeting_iaec_review_pack_email(db, meeting_id)
+        send_meeting_iaec_review_pack_email(
+            db,
+            meeting_id,
+            recipient_emails=recipient_emails,
+            custom_note=custom_note,
+        )
     except Exception:
         logger.exception("Failed to send IAEC meeting review packs for meeting #%s", meeting_id)
         raise
@@ -884,5 +931,64 @@ def _send_meeting_review_pack_background(meeting_id: int) -> None:
         db.close()
 
 
-def queue_meeting_iaec_review_pack_email(background_tasks, meeting_id: int) -> None:
-    background_tasks.add_task(_send_meeting_review_pack_background, meeting_id)
+def queue_meeting_iaec_review_pack_email(
+    background_tasks,
+    meeting_id: int,
+    *,
+    recipient_emails: list[str] | None = None,
+    custom_note: str | None = None,
+) -> None:
+    background_tasks.add_task(
+        _send_meeting_review_pack_background,
+        meeting_id,
+        recipient_emails,
+        custom_note,
+    )
+
+
+def _send_submitted_protocols_zip_background(
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+    recipient_emails: list[str] | None = None,
+    custom_subject: str | None = None,
+    custom_note: str | None = None,
+) -> None:
+    db = SessionLocal()
+    try:
+        result = send_submitted_protocols_zip_email(
+            db,
+            form_b_ids=form_b_ids,
+            meeting_id=meeting_id,
+            recipient_emails=recipient_emails,
+            custom_subject=custom_subject,
+            custom_note=custom_note,
+        )
+        logger.info(
+            "Queued submitted-protocol ZIP email finished: %s protocol(s) to %s",
+            result.get("protocol_count"),
+            ", ".join(result.get("sent_to") or []),
+        )
+    except Exception:
+        logger.exception("Failed to send submitted Form B protocol ZIP email")
+        raise
+    finally:
+        db.close()
+
+
+def queue_submitted_protocols_zip_email(
+    background_tasks,
+    *,
+    form_b_ids: list[int] | None = None,
+    meeting_id: int | None = None,
+    recipient_emails: list[str] | None = None,
+    custom_subject: str | None = None,
+    custom_note: str | None = None,
+) -> None:
+    background_tasks.add_task(
+        _send_submitted_protocols_zip_background,
+        form_b_ids,
+        meeting_id,
+        recipient_emails,
+        custom_subject,
+        custom_note,
+    )

@@ -468,6 +468,16 @@ def test_submitted_protocols_zip_download_and_email_excludes_drafts(
         assert any(f"FormB_{submitted_id}_" in name for name in sent_names)
         assert not any(f"FormB_{draft_id}_" in name for name in sent_names)
 
+    queued_res = client.post(
+        "/iaec/submitted-protocols/send-zip",
+        json={"note": "Please review ahead of the meeting."},
+        headers=iaec_auth_headers,
+    )
+    assert queued_res.status_code == 200, queued_res.text
+    assert queued_res.json()["queued"] is True
+    assert queued_res.json()["protocol_count"] >= 1
+    assert len(sent_calls) == 2
+
 
 def test_pack_entries_into_zips_splits_large_batches():
     import random

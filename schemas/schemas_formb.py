@@ -543,11 +543,12 @@ class FormBInvitationSendRead(BaseModel):
 
 class MeetingIaecReviewPackSendRead(BaseModel):
     ok: bool = True
+    queued: bool = False
     sent_to: list[str]
-    attachment_count: int
+    attachment_count: int = 0
     email_count: int = 1
     protocol_count: int
-    protocols: list[str]
+    protocols: list[str] = []
     total_bytes: int = 0
 
 

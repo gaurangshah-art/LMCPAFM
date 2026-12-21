@@ -325,6 +325,7 @@ export async function downloadScheduleVPdf(meetingId: number): Promise<Blob> {
 
 export interface IaecReviewPackSendResult {
   ok: boolean;
+  queued?: boolean;
   sent_to: string[];
   attachment_count: number;
   email_count?: number;
@@ -338,9 +339,9 @@ export async function sendMeetingIaecReviewPacks(
   payload?: { recipient_emails?: string[]; note?: string },
 ): Promise<IaecReviewPackSendResult> {
   const { data } = await apiClient.post<IaecReviewPackSendResult>(
-    `/iaec/meeting/${meetingId}/send-member-review-packs/sync`,
-    payload ?? undefined,
-    { timeout: 300000 },
+    `/iaec/meeting/${meetingId}/send-member-review-packs`,
+    payload ?? {},
+    { timeout: 30000 },
   );
   return data;
 }
@@ -372,9 +373,9 @@ export async function sendSubmittedProtocolsZipEmail(payload?: {
   note?: string;
 }): Promise<IaecReviewPackSendResult> {
   const { data } = await apiClient.post<IaecReviewPackSendResult>(
-    "/iaec/submitted-protocols/send-zip/sync",
+    "/iaec/submitted-protocols/send-zip",
     payload ?? {},
-    { timeout: 300000 },
+    { timeout: 30000 },
   );
   return data;
 }

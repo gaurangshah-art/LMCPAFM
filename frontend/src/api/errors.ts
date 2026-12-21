@@ -13,6 +13,9 @@ export function getApiErrorMessage(error: unknown): string {
     if (error.response?.status === 404) {
       return "The server does not have this feature yet. Restart or update the LMCPAFM backend, then try again.";
     }
+    if (error.response?.status === 504) {
+      return "The server took too long to finish this request. If you were emailing Form B ZIP packs, wait a few minutes and check the IAEC mailbox Sent folder before sending again.";
+    }
 
     const detail = error.response?.data?.detail;
     if (typeof detail === "string" && detail.trim()) {
