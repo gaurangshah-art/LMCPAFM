@@ -380,6 +380,23 @@ export async function sendSubmittedProtocolsZipEmail(payload?: {
   return data;
 }
 
+export async function getSubmittedProtocolsZipEmailStatus(): Promise<{
+  state: string;
+  message: string;
+  sent_to: string[];
+  protocol_count: number;
+  email_count: number;
+}> {
+  const { data } = await apiClient.get<{
+    state: string;
+    message: string;
+    sent_to: string[];
+    protocol_count: number;
+    email_count: number;
+  }>("/iaec/submitted-protocols/send-zip/status");
+  return data;
+}
+
 export async function getIaecMemberEmails(): Promise<string[]> {
   const { data } = await apiClient.get<{ emails: string[] }>("/iaec/member-emails");
   return data.emails ?? [];

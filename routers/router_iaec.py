@@ -29,6 +29,8 @@ from crud.formb_email import (
     build_submitted_protocols_zip,
     queue_form_b_meeting_invitation_email,
     queue_meeting_iaec_review_pack_email,
+    _set_zip_email_status,
+    get_submitted_zip_email_status,
     queue_submitted_protocols_zip_email,
     resolve_iaec_committee_recipient_emails,
     send_form_b_meeting_invitation_email,
@@ -850,6 +852,13 @@ def download_submitted_protocols_zip(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/submitted-protocols/send-zip/status")
+def read_submitted_protocols_zip_status(
+    _user=Depends(require_iaec),
+):
+    return get_submitted_zip_email_status()
+
+
 @router.post(
     "/submitted-protocols/send-zip",
     response_model=MeetingIaecReviewPackSendRead,
@@ -871,9 +880,16 @@ def queue_submitted_protocols_zip(
             background_tasks,
             form_b_ids=payload.form_b_ids if payload else None,
             meeting_id=payload.meeting_id if payload else None,
-            recipient_emails=payload.recipient_emails if payload else None,
+            recipient_emails=ready["sent_to"],
             custom_subject=payload.subject if payload else None,
             custom_note=payload.note if payload else None,
+        )
+        _set_zip_email_status(
+            state="queued",
+            message="ZIP email queued. Building protocol PDFs and sending through Gmail.",
+            sent_to=ready["sent_to"],
+            protocol_count=ready["protocol_count"],
+            email_count=0,
         )
         return {
             "ok": True,

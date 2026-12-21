@@ -9,6 +9,7 @@ import {
   getFormBWithMeeting,
   getIaecMemberEmails,
   getMeetings,
+  getSubmittedProtocolsZipEmailStatus,
   sendFormBMeetingInvitation,
   sendSubmittedProtocolsZipEmail,
   upsertFormBMeetingDecision,
@@ -275,6 +276,27 @@ export function IaecDashboard() {
     }
   }
 
+  async function pollSubmittedZipEmailStatus() {
+    for (let attempt = 0; attempt < 72; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 5000));
+      try {
+        const status = await getSubmittedProtocolsZipEmailStatus();
+        if (status.message) {
+          setZipStatusMessage(status.message);
+        }
+        if (status.state === "sent" || status.state === "failed") {
+          window.alert(status.message || `ZIP email ${status.state}.`);
+          return;
+        }
+      } catch {
+        // Keep polling; the background send may still be running.
+      }
+    }
+    setZipStatusMessage(
+      "ZIP email is still running or the status could not be confirmed. Check the IAEC mailbox Sent folder before sending again.",
+    );
+  }
+
   async function handleSendSubmittedZipEmail() {
     const parsedRecipients = zipRecipientText
       .replace(/;/g, ",")
@@ -300,9 +322,10 @@ export function IaecDashboard() {
       setZipModalOpen(false);
       setZipSubject("");
       setZipNote("");
-      setZipStatusMessage(
-        `ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes; check the IAEC mailbox Sent folder if needed.`,
-      );
+      const queuedMessage = `ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes.`;
+      setZipStatusMessage(queuedMessage);
+      window.alert(queuedMessage);
+      void pollSubmittedZipEmailStatus();
     } catch (err) {
       setZipError(getApiErrorMessage(err));
     } finally {

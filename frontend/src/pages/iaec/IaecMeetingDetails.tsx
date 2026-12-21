@@ -181,9 +181,9 @@ export function IaecMeetingDetails() {
     setActionMessage(null);
     try {
       const result = await sendMeetingIaecReviewPacks(Number(meetingId));
-      setActionMessage(
-        `Review pack ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes; check the IAEC mailbox Sent folder if needed.`,
-      );
+      const queuedMessage = `Review pack ZIP email queued for ${result.sent_to.join(", ")} — ${result.protocol_count} submitted protocol(s). Building the PDFs can take a few minutes.`;
+      setActionMessage(queuedMessage);
+      window.alert(queuedMessage);
     } catch (error) {
       setActionMessage(getApiErrorMessage(error));
     } finally {

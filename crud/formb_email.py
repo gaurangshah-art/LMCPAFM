@@ -35,7 +35,17 @@ from utils.pdf_merge import merge_pdf_documents
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_ZIP_EMAIL_MB = 18
+# Gmail rejects messages over ~25 MB after base64 encoding. Keep each ZIP well below that.
+DEFAULT_MAX_ZIP_EMAIL_MB = 10
+SMTP_SEND_TIMEOUT_SECONDS = 300
+
+_zip_email_status: dict = {
+    "state": "idle",
+    "message": "",
+    "sent_to": [],
+    "protocol_count": 0,
+    "email_count": 0,
+}
 
 
 def _build_meeting_invitation_email_subject(context) -> str:
@@ -144,7 +154,15 @@ def _send_email_with_attachments(
             filename=attachment_filename,
         )
 
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=120) as server:
+    attachment_bytes_total = sum(len(payload) for payload, _name in attachments)
+    logger.info(
+        "Sending email to %s with subject %r (%s attachment(s), %.2f MB raw)",
+        ", ".join(recipients),
+        subject,
+        len(attachments),
+        attachment_bytes_total / (1024 * 1024),
+    )
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=SMTP_SEND_TIMEOUT_SECONDS) as server:
         if smtp_use_tls:
             server.starttls()
         if smtp_username and smtp_password:
@@ -955,6 +973,10 @@ def _send_submitted_protocols_zip_background(
 ) -> None:
     db = SessionLocal()
     try:
+        _set_zip_email_status(
+            state="sending",
+            message="Building submitted Form B PDFs and sending the ZIP email.",
+        )
         result = send_submitted_protocols_zip_email(
             db,
             form_b_ids=form_b_ids,
@@ -963,16 +985,37 @@ def _send_submitted_protocols_zip_background(
             custom_subject=custom_subject,
             custom_note=custom_note,
         )
+        _set_zip_email_status(
+            state="sent",
+            message=(
+                f"ZIP email sent to {', '.join(result.get('sent_to') or [])} "
+                f"({result.get('email_count')} email(s), {result.get('protocol_count')} protocol(s))."
+            ),
+            sent_to=result.get("sent_to") or [],
+            protocol_count=result.get("protocol_count") or 0,
+            email_count=result.get("email_count") or 0,
+        )
         logger.info(
             "Queued submitted-protocol ZIP email finished: %s protocol(s) to %s",
             result.get("protocol_count"),
             ", ".join(result.get("sent_to") or []),
         )
-    except Exception:
+    except Exception as exc:
+        _set_zip_email_status(
+            state="failed",
+            message=f"ZIP email failed: {exc}",
+        )
         logger.exception("Failed to send submitted Form B protocol ZIP email")
-        raise
     finally:
         db.close()
+
+
+def get_submitted_zip_email_status() -> dict:
+    return dict(_zip_email_status)
+
+
+def _set_zip_email_status(**updates) -> None:
+    _zip_email_status.update(updates)
 
 
 def queue_submitted_protocols_zip_email(
@@ -984,6 +1027,13 @@ def queue_submitted_protocols_zip_email(
     custom_subject: str | None = None,
     custom_note: str | None = None,
 ) -> None:
+    _set_zip_email_status(
+        state="queued",
+        message="ZIP email queued. Building protocol PDFs and sending through Gmail.",
+        sent_to=recipient_emails or [],
+        protocol_count=0,
+        email_count=0,
+    )
     background_tasks.add_task(
         _send_submitted_protocols_zip_background,
         form_b_ids,

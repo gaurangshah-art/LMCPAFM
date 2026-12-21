@@ -477,6 +477,12 @@ def test_submitted_protocols_zip_download_and_email_excludes_drafts(
     assert queued_res.json()["queued"] is True
     assert queued_res.json()["protocol_count"] >= 1
     assert len(sent_calls) == 2
+    status_res = client.get(
+        "/iaec/submitted-protocols/send-zip/status",
+        headers=iaec_auth_headers,
+    )
+    assert status_res.status_code == 200, status_res.text
+    assert status_res.json()["state"] == "sent"
 
 
 def test_pack_entries_into_zips_splits_large_batches():
