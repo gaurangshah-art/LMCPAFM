@@ -16,14 +16,16 @@ def list_iaec_members(db: Session, *, active_only: bool = True) -> list[IAECMemb
 
 
 def attendance_role_rank(designation: str | None) -> int:
-    """Keep Chairman, Main Nominee, and Linked Nominee at the top of attendance lists."""
+    """Keep Chairman, Member Secretary, Main Nominee, and Linked Nominee at the top."""
     text = " ".join((designation or "").lower().replace("-", " ").split())
     if "chair" in text:
         return 0
-    if "link" in text and "nominee" in text:
-        return 2
-    if "nominee" in text and "social" not in text and "lay" not in text:
+    if "secretary" in text:
         return 1
+    if "link" in text and "nominee" in text:
+        return 3
+    if "nominee" in text and "social" not in text and "lay" not in text:
+        return 2
     return 10
 
 

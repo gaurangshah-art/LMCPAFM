@@ -121,6 +121,12 @@ def test_attendance_lists_chair_nominee_and_linked_nominee_first():
                 active=True,
             ),
             IAECMember(
+                full_name="Dr Member Secretary",
+                designation="Member Secretary",
+                display_order=1,
+                active=True,
+            ),
+            IAECMember(
                 full_name="Dr Main Nominee",
                 designation="CCSEA Main Nominee",
                 display_order=2,
@@ -147,6 +153,7 @@ def test_attendance_lists_chair_nominee_and_linked_nominee_first():
 
     wanted = [
         "Dr Chair",
+        "Dr Member Secretary",
         "Dr Main Nominee",
         "Dr Linked Nominee",
         "Dr Outside Scientist",
@@ -155,6 +162,7 @@ def test_attendance_lists_chair_nominee_and_linked_nominee_first():
     ordered = [name for name in names if name in wanted]
     assert ordered == wanted
     assert names.index("Dr Chair") < names.index("Dr Outside Scientist")
+    assert names.index("Dr Member Secretary") < names.index("Dr Outside Scientist")
     assert names.index("Dr Main Nominee") < names.index("Dr Social Nominee")
     assert names.index("Dr Linked Nominee") < names.index("Dr Social Nominee")
 
