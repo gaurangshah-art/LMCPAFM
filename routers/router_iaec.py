@@ -586,6 +586,75 @@ def save_meeting_attendance(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/meeting/{meeting_id}/attendance-sheet/download")
+def download_meeting_attendance_sheet(
+    meeting_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    from fastapi.responses import Response
+    from crud.iaec_meeting_documents import (
+        meeting_file_stem,
+        render_meeting_attendance_sheet_pdf,
+    )
+
+    try:
+        pdf_bytes = render_meeting_attendance_sheet_pdf(db, meeting_id)
+        meeting = db.query(IAECMeeting).filter(IAECMeeting.id == meeting_id).first()
+        stem = meeting_file_stem(meeting) if meeting else f"IAEC_Meeting_{meeting_id}"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{stem}_Attendance_Sheet.pdf"'
+            },
+        )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/meeting/{meeting_id}/agenda/download")
+def download_meeting_agenda_pdf(
+    meeting_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    from fastapi.responses import Response
+    from crud.iaec_meeting_documents import meeting_file_stem, render_meeting_agenda_pdf
+
+    try:
+        pdf_bytes = render_meeting_agenda_pdf(db, meeting_id)
+        meeting = db.query(IAECMeeting).filter(IAECMeeting.id == meeting_id).first()
+        stem = meeting_file_stem(meeting) if meeting else f"IAEC_Meeting_{meeting_id}"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{stem}_Agenda.pdf"'},
+        )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/meeting/{meeting_id}/form-b-summary/xlsx")
+def download_meeting_form_b_excel(
+    meeting_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(require_iaec),
+):
+    from fastapi.responses import Response
+    from crud.iaec_meeting_excel import render_meeting_form_b_excel
+
+    try:
+        xlsx_bytes, filename = render_meeting_form_b_excel(db, meeting_id)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/meeting/{meeting_id}/schedule-v/download")
 def download_schedule_v_pdf(
     meeting_id: int,

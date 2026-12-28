@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   assignFormBMeeting,
+  downloadMeetingAgendaPdf,
+  downloadMeetingAttendanceSheet,
+  downloadMeetingFormBExcel,
   downloadMeetingSummaryPdf,
   downloadSubmittedProtocolsZip,
   finalizeFormBApproval,
@@ -59,6 +62,7 @@ export function IaecDashboard() {
   const [sendingInvitationId, setSendingInvitationId] = useState<number | null>(null);
   const [finalizingApprovalId, setFinalizingApprovalId] = useState<number | null>(null);
   const [downloadingMeetingId, setDownloadingMeetingId] = useState<number | null>(null);
+  const [downloadingMeetingDoc, setDownloadingMeetingDoc] = useState<string | null>(null);
   const [selectedSubmittedIds, setSelectedSubmittedIds] = useState<number[]>([]);
   const [downloadingSubmittedZip, setDownloadingSubmittedZip] = useState(false);
   const [zipModalOpen, setZipModalOpen] = useState(false);
@@ -167,22 +171,52 @@ export function IaecDashboard() {
     }
   }
 
+  function triggerBlobDownload(blob: Blob, filename: string) {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  }
+
   async function handleDownloadMeetingSummary(meetingId: number, meetingLabel: string) {
     setDownloadingMeetingId(meetingId);
     try {
       const blob = await downloadMeetingSummaryPdf(meetingId);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `IAEC_Meeting_Summary_${meetingLabel.replace(/\s+/g, "_")}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `IAEC_Meeting_Summary_${meetingLabel.replace(/\s+/g, "_")}.pdf`);
     } catch (err) {
       alert(getApiErrorMessage(err));
     } finally {
       setDownloadingMeetingId(null);
+    }
+  }
+
+  async function handleDownloadMeetingDocument(
+    meetingId: number,
+    meetingLabel: string,
+    kind: "attendance" | "agenda" | "excel",
+  ) {
+    const key = `${meetingId}:${kind}`;
+    setDownloadingMeetingDoc(key);
+    try {
+      const safeLabel = meetingLabel.replace(/\s+/g, "_");
+      if (kind === "attendance") {
+        const blob = await downloadMeetingAttendanceSheet(meetingId);
+        triggerBlobDownload(blob, `IAEC_Meeting_${safeLabel}_Attendance_Sheet.pdf`);
+      } else if (kind === "agenda") {
+        const blob = await downloadMeetingAgendaPdf(meetingId);
+        triggerBlobDownload(blob, `IAEC_Meeting_${safeLabel}_Agenda.pdf`);
+      } else {
+        const blob = await downloadMeetingFormBExcel(meetingId);
+        triggerBlobDownload(blob, `IAEC_Meeting_${safeLabel}_FormB_Summary.xlsx`);
+      }
+    } catch (err) {
+      alert(getApiErrorMessage(err));
+    } finally {
+      setDownloadingMeetingDoc(null);
     }
   }
 
@@ -510,6 +544,10 @@ export function IaecDashboard() {
 
           <section className="dashboard-section">
             <h3>IAEC meetings</h3>
+            <p className="field-help">
+              For each meeting, download the attendance sheet, meeting agenda, and Excel summary of
+              assigned Form B applications.
+            </p>
             {meetings.length === 0 ? (
               <p>No meetings yet.</p>
             ) : (
@@ -525,6 +563,52 @@ export function IaecDashboard() {
                       onClick={() => navigate(`/iaec/meetings/${m.id}`)}
                     >
                       View meeting
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      disabled={downloadingMeetingDoc === `${m.id}:attendance`}
+                      onClick={() =>
+                        void handleDownloadMeetingDocument(
+                          m.id,
+                          String(m.meeting_number ?? m.id),
+                          "attendance",
+                        )
+                      }
+                    >
+                      {downloadingMeetingDoc === `${m.id}:attendance`
+                        ? "Preparing…"
+                        : "Attendance sheet"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      disabled={downloadingMeetingDoc === `${m.id}:agenda`}
+                      onClick={() =>
+                        void handleDownloadMeetingDocument(
+                          m.id,
+                          String(m.meeting_number ?? m.id),
+                          "agenda",
+                        )
+                      }
+                    >
+                      {downloadingMeetingDoc === `${m.id}:agenda` ? "Preparing…" : "Meeting agenda"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      disabled={downloadingMeetingDoc === `${m.id}:excel`}
+                      onClick={() =>
+                        void handleDownloadMeetingDocument(
+                          m.id,
+                          String(m.meeting_number ?? m.id),
+                          "excel",
+                        )
+                      }
+                    >
+                      {downloadingMeetingDoc === `${m.id}:excel`
+                        ? "Preparing…"
+                        : "Excel summary"}
                     </button>
                     <button
                       type="button"

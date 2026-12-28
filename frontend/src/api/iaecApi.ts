@@ -316,6 +316,27 @@ export async function downloadMeetingSummaryPdf(meetingId: number): Promise<Blob
   return data;
 }
 
+export async function downloadMeetingAttendanceSheet(meetingId: number): Promise<Blob> {
+  const { data } = await apiClient.get(`/iaec/meeting/${meetingId}/attendance-sheet/download`, {
+    responseType: "blob",
+  });
+  return data;
+}
+
+export async function downloadMeetingAgendaPdf(meetingId: number): Promise<Blob> {
+  const { data } = await apiClient.get(`/iaec/meeting/${meetingId}/agenda/download`, {
+    responseType: "blob",
+  });
+  return data;
+}
+
+export async function downloadMeetingFormBExcel(meetingId: number): Promise<Blob> {
+  const { data } = await apiClient.get(`/iaec/meeting/${meetingId}/form-b-summary/xlsx`, {
+    responseType: "blob",
+  });
+  return data;
+}
+
 export async function downloadScheduleVPdf(meetingId: number): Promise<Blob> {
   const { data } = await apiClient.get(`/iaec/meeting/${meetingId}/schedule-v/download`, {
     responseType: "blob",
