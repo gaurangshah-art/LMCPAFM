@@ -144,6 +144,19 @@ def _normalize_protocol_number(value: str | None) -> str | None:
     return str(value).strip()
 
 
+_PROTOCOL_SERIAL_RE = re.compile(r"(\d+)\s*$")
+
+
+def protocol_number_sort_key(protocol_number: str | None) -> tuple[int, int, str]:
+    """Sort assigned protocols by serial number, with unnumbered rows last."""
+    text = _normalize_protocol_number(protocol_number) or ""
+    if not text:
+        return (1, 0, "")
+    match = _PROTOCOL_SERIAL_RE.search(text)
+    serial = int(match.group(1)) if match else 0
+    return (0, serial, text)
+
+
 def get_form_b_by_id(db: Session, form_b_id: int) -> FormB:
     form_b = db.query(FormB).filter(FormB.id == form_b_id).first()
     if not form_b:
@@ -258,7 +271,7 @@ def get_meeting_form_b_summary(db: Session, meeting_id: int) -> list[dict]:
         .order_by(FormB.date.asc(), FormB.id.asc())
         .all()
     )
-    return [
+    summary = [
         {
             "form_b_id": form_b.id,
             "project_id": project.id,
@@ -275,6 +288,8 @@ def get_meeting_form_b_summary(db: Session, meeting_id: int) -> list[dict]:
         }
         for form_b, project, decision in rows
     ]
+    summary.sort(key=lambda row: protocol_number_sort_key(row.get("protocol_number")))
+    return summary
 
 
 def get_meeting_certificate_data(db: Session, meeting_id: int) -> list[dict]:

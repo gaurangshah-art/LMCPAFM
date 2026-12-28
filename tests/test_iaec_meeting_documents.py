@@ -167,6 +167,56 @@ def test_attendance_lists_chair_nominee_and_linked_nominee_first():
     assert names.index("Dr Linked Nominee") < names.index("Dr Social Nominee")
 
 
+def test_meeting_protocols_are_listed_in_protocol_number_order():
+    from database.database import SessionLocal
+    from crud.formb_internal import get_meeting_form_b_summary
+
+    db = SessionLocal()
+    meeting = IAECMeeting(
+        date=date(2026, 12, 28),
+        meeting_number="8",
+        meeting_time="13:00",
+        venue="AIC Conference Room",
+        minutes="",
+    )
+    later = IAECProject(
+        title="Later protocol",
+        investigator_name="A",
+        protocol_number="LMCP/IAEC/2026/8/005",
+        status="submitted",
+    )
+    earlier = IAECProject(
+        title="Earlier protocol",
+        investigator_name="B",
+        protocol_number="LMCP/IAEC/2026/8/002",
+        status="submitted",
+    )
+    db.add_all([meeting, later, earlier])
+    db.flush()
+    db.add_all(
+        [
+            FormB(
+                project_id=later.id,
+                date=date(2026, 11, 1),
+                meeting_id=meeting.id,
+                submitted_at=datetime.now(timezone.utc),
+            ),
+            FormB(
+                project_id=earlier.id,
+                date=date(2026, 12, 1),
+                meeting_id=meeting.id,
+                submitted_at=datetime.now(timezone.utc),
+            ),
+        ]
+    )
+    db.commit()
+    db.refresh(meeting)
+    numbers = [row["protocol_number"] for row in get_meeting_form_b_summary(db, meeting.id)]
+    db.close()
+
+    assert numbers == ["LMCP/IAEC/2026/8/002", "LMCP/IAEC/2026/8/005"]
+
+
 def test_meeting_form_b_excel_download(client, iaec_auth_headers):
     from database.database import SessionLocal
 

@@ -193,6 +193,8 @@ def get_meeting_details(db: Session, meeting_id: int):
         .order_by(FormB.id.asc())
         .all()
     )
+    from crud.formb_internal import protocol_number_sort_key
+
     assigned_projects = [
         {
             "project_id": project.id,
@@ -205,6 +207,7 @@ def get_meeting_details(db: Session, meeting_id: int):
         }
         for form_b, project, decision in assigned
     ]
+    assigned_projects.sort(key=lambda row: protocol_number_sort_key(row.get("protocol_number")))
     from crud.iaec_members import get_meeting_attendance
 
     return {
