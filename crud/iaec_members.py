@@ -15,6 +15,29 @@ def list_iaec_members(db: Session, *, active_only: bool = True) -> list[IAECMemb
     return query.all()
 
 
+def attendance_role_rank(designation: str | None) -> int:
+    """Keep Chairman, Main Nominee, and Linked Nominee at the top of attendance lists."""
+    text = " ".join((designation or "").lower().replace("-", " ").split())
+    if "chair" in text:
+        return 0
+    if "link" in text and "nominee" in text:
+        return 2
+    if "nominee" in text and "social" not in text and "lay" not in text:
+        return 1
+    return 10
+
+
+def sort_members_for_attendance(members: list[IAECMember]) -> list[IAECMember]:
+    return sorted(
+        members,
+        key=lambda member: (
+            attendance_role_rank(member.designation),
+            member.display_order,
+            member.id,
+        ),
+    )
+
+
 def _normalize_optional_email(email: str | None) -> str | None:
     if email is None:
         return None
@@ -90,7 +113,7 @@ def get_meeting_attendance(db: Session, meeting_id: int) -> list[dict]:
     if meeting is None:
         raise CRUDNotFoundError("Meeting not found.")
 
-    members = list_iaec_members(db, active_only=False)
+    members = sort_members_for_attendance(list_iaec_members(db, active_only=False))
     attendance_rows = (
         db.query(IAECMeetingAttendance)
         .filter(IAECMeetingAttendance.meeting_id == meeting_id)

@@ -93,6 +93,72 @@ def test_meeting_agenda_download(client, iaec_auth_headers):
     assert "Agenda.pdf" in res.headers.get("content-disposition", "")
 
 
+def test_attendance_lists_chair_nominee_and_linked_nominee_first():
+    from database.database import SessionLocal
+    from crud.iaec_members import get_meeting_attendance
+
+    db = SessionLocal()
+    meeting = IAECMeeting(
+        date=date(2026, 12, 28),
+        meeting_number="8",
+        meeting_time="13:00",
+        venue="AIC Conference Room",
+        minutes="",
+    )
+    db.add(meeting)
+    db.add_all(
+        [
+            IAECMember(
+                full_name="Dr Outside Scientist",
+                designation="Scientist from out side of the Institute",
+                display_order=0,
+                active=True,
+            ),
+            IAECMember(
+                full_name="Dr Chair",
+                designation="Chairman",
+                display_order=1,
+                active=True,
+            ),
+            IAECMember(
+                full_name="Dr Main Nominee",
+                designation="CCSEA Main Nominee",
+                display_order=2,
+                active=True,
+            ),
+            IAECMember(
+                full_name="Dr Linked Nominee",
+                designation="Linked Nominee",
+                display_order=3,
+                active=True,
+            ),
+            IAECMember(
+                full_name="Dr Social Nominee",
+                designation="Socially aware Nominee",
+                display_order=5,
+                active=True,
+            ),
+        ]
+    )
+    db.commit()
+    db.refresh(meeting)
+    names = [row["full_name"] for row in get_meeting_attendance(db, meeting.id)]
+    db.close()
+
+    wanted = [
+        "Dr Chair",
+        "Dr Main Nominee",
+        "Dr Linked Nominee",
+        "Dr Outside Scientist",
+        "Dr Social Nominee",
+    ]
+    ordered = [name for name in names if name in wanted]
+    assert ordered == wanted
+    assert names.index("Dr Chair") < names.index("Dr Outside Scientist")
+    assert names.index("Dr Main Nominee") < names.index("Dr Social Nominee")
+    assert names.index("Dr Linked Nominee") < names.index("Dr Social Nominee")
+
+
 def test_meeting_form_b_excel_download(client, iaec_auth_headers):
     from database.database import SessionLocal
 
