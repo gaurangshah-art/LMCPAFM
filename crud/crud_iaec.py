@@ -77,6 +77,47 @@ def get_project(db: Session, project_id: int):
     )
 
 
+def update_project(db: Session, project_id: int, project: IAECProjectCreate):
+    db_project = get_project(db, project_id)
+    if db_project is None:
+        raise CRUDNotFoundError("Project not found.")
+
+    project_data = project.model_dump(exclude_unset=True)
+    title = (project_data.get("title") or "").strip()
+    investigator_name = (project_data.get("investigator_name") or "").strip()
+    if not title or not investigator_name:
+        raise CRUDValidationError("Title and investigator name are required.")
+
+    protocol_number = project_data.get("protocol_number")
+    if isinstance(protocol_number, str):
+        protocol_number = protocol_number.strip() or None
+        project_data["protocol_number"] = protocol_number
+    if protocol_number:
+        duplicate = (
+            db.query(IAECProject)
+            .filter(
+                IAECProject.protocol_number == protocol_number,
+                IAECProject.id != project_id,
+            )
+            .first()
+        )
+        if duplicate is not None:
+            raise CRUDValidationError("Protocol number already exists.")
+
+    project_data["title"] = title
+    project_data["investigator_name"] = investigator_name
+    for field, value in project_data.items():
+        setattr(db_project, field, value)
+
+    try:
+        db.commit()
+        db.refresh(db_project)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise CRUDDatabaseError(str(exc)) from exc
+    return get_project(db, project_id)
+
+
 def get_projects_by_investigator(db: Session, user_id: int):
     from database.lmcpafm_models import FormB, FormBInvestigator
 

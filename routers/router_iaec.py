@@ -182,6 +182,23 @@ def get_project(
     return project
 
 
+@router.put("/project/{project_id}", response_model=IAECProject)
+def update_project(
+    project_id: int,
+    project: IAECProjectCreate,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(require_any_role("iaec", "admin")),
+):
+    try:
+        return crud_iaec.update_project(db, project_id, project)
+    except CRUDNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CRUDValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except CRUDDatabaseError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @router.post("/group", response_model=ExperimentGroup)
 def create_group(
     group: ExperimentGroupCreate,
