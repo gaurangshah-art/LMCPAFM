@@ -1423,6 +1423,49 @@ input[type="number"] {
   margin-top: 1rem;
 }
 
+.agenda-minutes {
+  display: grid;
+  gap: 0.9rem;
+  margin: 1rem 0;
+}
+
+.agenda-minutes h4 {
+  margin: 0;
+}
+
+.agenda-minutes-item {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border, #dbe3ee);
+  border-radius: var(--radius-md, 10px);
+  background: #fff;
+}
+
+.agenda-minutes-item h5 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.agenda-minutes-item label,
+.page-card label.full-width {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-weight: 500;
+}
+
+.agenda-minutes-item textarea,
+.page-card label.full-width textarea {
+  width: 100%;
+  min-height: 5.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  resize: vertical;
+}
+
 .status-badge {
   display: inline-flex;
   align-items: center;

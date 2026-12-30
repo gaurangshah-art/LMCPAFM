@@ -437,6 +437,7 @@ export async function updateMeeting(
     minutes?: string;
     minutes_item1?: string;
     minutes_item2?: string;
+    agenda_discussions?: IAECMeetingRecord["agenda_discussions"];
   },
 ): Promise<IAECMeetingRecord> {
   const { data } = await apiClient.patch<IAECMeetingRecord>(

@@ -158,6 +158,26 @@ export interface IAECMeetingRecord {
   minutes: string;
   minutes_item1?: string;
   minutes_item2?: string;
+  agenda_discussions?: IAECAgendaDiscussions | null;
+}
+
+export interface IAECAgendaDiscussions {
+  item1: string;
+  item2: Record<string, string>;
+  protocols: Record<string, string>;
+}
+
+export interface IAECMeetingAgendaItem {
+  key: string;
+  section: "item1" | "item2" | "item3";
+  number: string;
+  title: string;
+  agenda: string;
+  discussion: string;
+  form_b_id?: number;
+  protocol_number?: string | null;
+  decision?: string | null;
+  decision_remarks?: string | null;
 }
 
 export interface IAECMemberRecord {

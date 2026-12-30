@@ -245,11 +245,13 @@ def get_meeting_details(db: Session, meeting_id: int):
             "status": project.status,
             "protocol_number": project.protocol_number,
             "decision": decision.decision if decision else None,
+            "decision_remarks": decision.remarks if decision else None,
         }
         for form_b, project, decision in assigned
     ]
     assigned_projects.sort(key=lambda row: protocol_number_sort_key(row.get("protocol_number")))
     from crud.iaec_members import get_meeting_attendance
+    from crud.iaec_meeting_minutes import build_meeting_agenda_minutes, normalize_agenda_discussions
 
     return {
         "meeting": {
@@ -261,9 +263,13 @@ def get_meeting_details(db: Session, meeting_id: int):
             "minutes": meeting.minutes,
             "minutes_item1": getattr(meeting, "minutes_item1", "") or "",
             "minutes_item2": getattr(meeting, "minutes_item2", "") or "",
+            "agenda_discussions": normalize_agenda_discussions(
+                getattr(meeting, "agenda_discussions", None)
+            ),
         },
         "assigned_projects": assigned_projects,
         "attendance": get_meeting_attendance(db, meeting_id),
+        "agenda_items": build_meeting_agenda_minutes(db, meeting),
     }
 
 

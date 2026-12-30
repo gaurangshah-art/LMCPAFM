@@ -172,6 +172,7 @@ class IAECMeetingRead(BaseModel):
     minutes: str
     minutes_item1: str = ""
     minutes_item2: str = ""
+    agenda_discussions: dict | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -179,6 +180,7 @@ class IAECMeetingUpdate(BaseModel):
     minutes: str | None = None
     minutes_item1: str | None = None
     minutes_item2: str | None = None
+    agenda_discussions: dict | None = None
 
 
 class IAECMemberCreate(BaseModel):

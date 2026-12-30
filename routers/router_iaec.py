@@ -492,6 +492,10 @@ def update_meeting(
         meeting.minutes_item1 = payload.minutes_item1
     if payload.minutes_item2 is not None:
         meeting.minutes_item2 = payload.minutes_item2
+    if payload.agenda_discussions is not None:
+        from crud.iaec_meeting_minutes import normalize_agenda_discussions
+
+        meeting.agenda_discussions = normalize_agenda_discussions(payload.agenda_discussions)
     db.commit()
     db.refresh(meeting)
     return meeting

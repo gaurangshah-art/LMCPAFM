@@ -12,7 +12,11 @@ import {
 } from "../../api/iaecApi";
 import { formatDisplayDate } from "../../utils/dateFormat";
 import { getApiErrorMessage } from "../../api/errors";
-import type { IAECMeetingAttendanceRecord } from "../../api/types";
+import type {
+  IAECAgendaDiscussions,
+  IAECMeetingAgendaItem,
+  IAECMeetingAttendanceRecord,
+} from "../../api/types";
 
 const APPROVED_DECISIONS = ["approved", "approved_with_revisions", "animal_count_amended"];
 
@@ -34,6 +38,7 @@ interface MeetingDetailsResponse {
     minutes: string;
     minutes_item1?: string;
     minutes_item2?: string;
+    agenda_discussions?: IAECAgendaDiscussions | null;
   };
   assigned_projects: Array<{
     project_id: number;
@@ -43,8 +48,21 @@ interface MeetingDetailsResponse {
     status?: string | null;
     protocol_number?: string | null;
     decision?: string | null;
+    decision_remarks?: string | null;
   }>;
   attendance: IAECMeetingAttendanceRecord[];
+  agenda_items?: IAECMeetingAgendaItem[];
+}
+
+const EMPTY_DISCUSSIONS: IAECAgendaDiscussions = { item1: "", item2: {}, protocols: {} };
+
+function splitAgendaPoints(text: string): string[] {
+  const points = text
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^(\d+[.):]\s+|[-*•]\s+)/, "").trim())
+    .filter(Boolean);
+  if (points.length > 0) return points;
+  return text.trim() ? [text.trim()] : [];
 }
 
 export function IaecMeetingDetails() {
@@ -60,6 +78,8 @@ export function IaecMeetingDetails() {
   const [attendance, setAttendance] = useState<IAECMeetingAttendanceRecord[]>([]);
   const [minutesItem1, setMinutesItem1] = useState("");
   const [minutesItem2, setMinutesItem2] = useState("");
+  const [item1Agenda, setItem1Agenda] = useState("");
+  const [discussions, setDiscussions] = useState<IAECAgendaDiscussions>(EMPTY_DISCUSSIONS);
   const [savingMinutes, setSavingMinutes] = useState(false);
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [downloadingScheduleV, setDownloadingScheduleV] = useState(false);
@@ -80,6 +100,13 @@ export function IaecMeetingDetails() {
       setAttendance(data.attendance ?? []);
       setMinutesItem1(data.meeting.minutes_item1 ?? "");
       setMinutesItem2(data.meeting.minutes_item2 ?? data.meeting.minutes ?? "");
+      const loadedItem1 = data.agenda_items?.find((item) => item.section === "item1");
+      setItem1Agenda(loadedItem1?.agenda || data.meeting.minutes_item1 || "");
+      setDiscussions({
+        item1: data.meeting.agenda_discussions?.item1 ?? loadedItem1?.discussion ?? "",
+        item2: data.meeting.agenda_discussions?.item2 ?? {},
+        protocols: data.meeting.agenda_discussions?.protocols ?? {},
+      });
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error));
     } finally {
@@ -100,8 +127,9 @@ export function IaecMeetingDetails() {
         minutes_item1: minutesItem1,
         minutes_item2: minutesItem2,
         minutes: minutesItem2,
+        agenda_discussions: discussions,
       });
-      setActionMessage("Minutes text saved.");
+      setActionMessage("Agenda and discussion saved.");
       await loadMeetingDetails();
     } catch (error) {
       setActionMessage(getApiErrorMessage(error));
@@ -266,8 +294,9 @@ export function IaecMeetingDetails() {
       <section className="dashboard-section">
         <h3>Schedule V minutes (same-day draft)</h3>
         <p className="field-help">
-          Save Items 1–2, confirm attendance, record protocol decisions below, then download PDF
-          for signatures. Upload signed copy to CPCSEA within 15 days.
+          Keep the agenda text, add discussion for each agenda item, confirm attendance, record
+          protocol decisions, then download the PDF for signatures. Upload the signed copy to
+          CPCSEA within 15 days.
         </p>
         <label className="full-width">
           Item 1 — Confirmation of previous minutes
@@ -280,8 +309,83 @@ export function IaecMeetingDetails() {
         </label>
         <label className="full-width">
           Item 2 — Other agenda
-          <textarea rows={4} value={minutesItem2} onChange={(e) => setMinutesItem2(e.target.value)} />
+          <textarea
+            rows={5}
+            value={minutesItem2}
+            onChange={(e) => setMinutesItem2(e.target.value)}
+            placeholder="Enter one agenda point per line."
+          />
         </label>
+
+        <div className="agenda-minutes">
+          <h4>Discussion for each agenda item</h4>
+          <article className="agenda-minutes-item">
+            <h5>Item 1 — Confirmation of previous minutes</h5>
+            <p className="muted-text">{minutesItem1.trim() || item1Agenda}</p>
+            <label>
+              Discussion
+              <textarea
+                rows={3}
+                value={discussions.item1}
+                onChange={(e) =>
+                  setDiscussions((prev) => ({ ...prev, item1: e.target.value }))
+                }
+                placeholder="Record the committee discussion and confirmation."
+              />
+            </label>
+          </article>
+          {splitAgendaPoints(minutesItem2).map((point, index) => (
+            <article className="agenda-minutes-item" key={`item2-${point}`}>
+              <h5>
+                Item 2.{index + 1} — {point}
+              </h5>
+              <label>
+                Discussion
+                <textarea
+                  rows={3}
+                  value={discussions.item2[point] ?? ""}
+                  onChange={(e) =>
+                    setDiscussions((prev) => ({
+                      ...prev,
+                      item2: { ...prev.item2, [point]: e.target.value },
+                    }))
+                  }
+                  placeholder="Record the discussion and decision for this agenda point."
+                />
+              </label>
+            </article>
+          ))}
+          {assignedProjects.map((project, index) => (
+            <article className="agenda-minutes-item" key={`protocol-${project.form_b_id}`}>
+              <h5>
+                Item 3.{index + 1} — {project.protocol_number || "Pending"} — {project.title}
+              </h5>
+              <p className="muted-text">
+                Investigator: {project.investigator_name}
+                {project.decision ? ` · Decision: ${project.decision.replace(/_/g, " ")}` : ""}
+                {project.decision_remarks ? ` · Remarks: ${project.decision_remarks}` : ""}
+              </p>
+              <label>
+                Discussion
+                <textarea
+                  rows={3}
+                  value={discussions.protocols[String(project.form_b_id)] ?? ""}
+                  onChange={(e) =>
+                    setDiscussions((prev) => ({
+                      ...prev,
+                      protocols: {
+                        ...prev.protocols,
+                        [String(project.form_b_id)]: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder="Record the committee discussion for this protocol."
+                />
+              </label>
+            </article>
+          ))}
+        </div>
+
         <div className="wizard-actions">
           <button
             type="button"
@@ -289,7 +393,7 @@ export function IaecMeetingDetails() {
             disabled={savingMinutes}
             onClick={() => void handleSaveMinutes()}
           >
-            {savingMinutes ? "Saving…" : "Save minutes text"}
+            {savingMinutes ? "Saving…" : "Save agenda and discussion"}
           </button>
           <button
             type="button"

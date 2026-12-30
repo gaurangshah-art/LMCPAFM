@@ -368,6 +368,7 @@ class IAECMeeting(Base):
     minutes: Mapped[str] = mapped_column(Text)
     minutes_item1: Mapped[str] = mapped_column(Text, default="", server_default="")
     minutes_item2: Mapped[str] = mapped_column(Text, default="", server_default="")
+    agenda_discussions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class IAECMember(Base):

@@ -101,10 +101,14 @@ def render_schedule_v_pdf(db: Session, meeting_id: int) -> bytes:
     protocol_rows = get_meeting_form_b_summary(db, meeting_id)
     attendance = get_meeting_attendance(db, meeting_id)
 
-    item1 = (meeting.minutes_item1 or "").strip() or _default_item1_text(db, meeting)
-    item2 = (meeting.minutes_item2 or meeting.minutes or "").strip()
-    if not item2:
-        item2 = "Other agenda items as discussed in the meeting."
+    from crud.iaec_meeting_minutes import build_meeting_agenda_minutes
+
+    agenda_items = build_meeting_agenda_minutes(db, meeting)
+    item1_entry = next((item for item in agenda_items if item["section"] == "item1"), None)
+    item1 = (item1_entry or {}).get("agenda") or _default_item1_text(db, meeting)
+    item1_discussion = ((item1_entry or {}).get("discussion") or "").strip()
+    item2_entries = [item for item in agenda_items if item["section"] == "item2"]
+    protocol_entries = [item for item in agenda_items if item["section"] == "item3"]
 
     pdf = _ScheduleVPDF()
     pdf.set_auto_page_break(auto=True, margin=14)
@@ -144,13 +148,26 @@ def render_schedule_v_pdf(db: Session, meeting_id: int) -> bytes:
     pdf.cell(0, 5, "Item No. 1: Reading and confirmation of minutes of last IAEC meeting", ln=True)
     pdf.set_font("Helvetica", "", 9)
     _paragraph(pdf, item1, height=4)
+    if item1_discussion:
+        pdf.set_font("Helvetica", "B", 9)
+        _paragraph(pdf, "Discussion:", height=4)
+        pdf.set_font("Helvetica", "", 9)
+        _paragraph(pdf, item1_discussion, height=4)
     pdf.ln(2)
 
     pdf.set_font("Helvetica", "B", 9)
     pdf.cell(0, 5, "Item No. 2: Agenda (other business)", ln=True)
     pdf.set_font("Helvetica", "", 9)
-    _paragraph(pdf, item2, height=4)
-    pdf.ln(2)
+    if not item2_entries:
+        _paragraph(pdf, "Other agenda items as discussed in the meeting.", height=4)
+    for entry in item2_entries:
+        pdf.set_font("Helvetica", "B", 9)
+        _paragraph(pdf, f"{entry['number']}. {entry['agenda']}", height=4)
+        discussion = (entry.get("discussion") or "").strip()
+        pdf.set_font("Helvetica", "", 9)
+        _paragraph(pdf, f"Discussion: {discussion or 'Not recorded.'}", height=4)
+        pdf.ln(1)
+    pdf.ln(1)
 
     pdf.add_page(orientation="L")
     pdf.set_margins(10, 38, 10)
@@ -219,6 +236,25 @@ def render_schedule_v_pdf(db: Session, meeting_id: int) -> bytes:
         for width, cell in zip(col_widths, cells):
             pdf.cell(width, line_height, _safe_text(cell), border=1)
         pdf.ln()
+
+    protocol_discussions = [
+        entry for entry in protocol_entries if (entry.get("discussion") or "").strip()
+    ]
+    if protocol_discussions:
+        pdf.ln(3)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_x(pdf.l_margin)
+        pdf.cell(0, 5, "Discussion on research protocols", ln=True)
+        pdf.set_font("Helvetica", "", 8)
+        for entry in protocol_discussions:
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(
+                pdf.epw,
+                4,
+                _safe_text(
+                    f"{entry['number']} {entry.get('protocol_number') or ''}: {entry['discussion']}"
+                ),
+            )
 
     pdf.add_page(orientation="P")
     pdf.set_margins(10, 38, 10)
