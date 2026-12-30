@@ -52,6 +52,14 @@ interface MeetingDetailsResponse {
   }>;
   attendance: IAECMeetingAttendanceRecord[];
   agenda_items?: IAECMeetingAgendaItem[];
+  approval_table?: Array<{
+    project_id: string;
+    project_title: string;
+    investigators: string;
+    animals_requested: number | null;
+    animals_approved: number | null;
+    remarks: string;
+  }>;
 }
 
 const EMPTY_DISCUSSIONS: IAECAgendaDiscussions = { item1: "", item2: {}, protocols: {} };
@@ -75,6 +83,9 @@ export function IaecMeetingDetails() {
   const [assignedProjects, setAssignedProjects] = useState<
     MeetingDetailsResponse["assigned_projects"]
   >([]);
+  const [approvalTable, setApprovalTable] = useState<
+    NonNullable<MeetingDetailsResponse["approval_table"]>
+  >([]);
   const [attendance, setAttendance] = useState<IAECMeetingAttendanceRecord[]>([]);
   const [minutesItem1, setMinutesItem1] = useState("");
   const [minutesItem2, setMinutesItem2] = useState("");
@@ -97,6 +108,7 @@ export function IaecMeetingDetails() {
       );
       setMeeting(data.meeting);
       setAssignedProjects(data.assigned_projects);
+      setApprovalTable(data.approval_table ?? []);
       setAttendance(data.attendance ?? []);
       setMinutesItem1(data.meeting.minutes_item1 ?? "");
       setMinutesItem2(data.meeting.minutes_item2 ?? data.meeting.minutes ?? "");
@@ -459,6 +471,41 @@ export function IaecMeetingDetails() {
               {savingAttendance ? "Saving…" : "Save attendance"}
             </button>
           </>
+        )}
+      </section>
+
+      <section className="dashboard-section">
+        <h3>Project approval table (Item 3)</h3>
+        <p className="field-help">
+          This table is printed in the Schedule V minutes. Project ID is the IAEC protocol number.
+        </p>
+        {approvalTable.length === 0 ? (
+          <p>No Form B protocols assigned to this meeting.</p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Project ID</th>
+                <th>Project Title</th>
+                <th>Name of Investigators</th>
+                <th>No. of animals requested</th>
+                <th>No. of animals approved by the IAEC</th>
+                <th>Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {approvalTable.map((row) => (
+                <tr key={row.project_id}>
+                  <td>{row.project_id}</td>
+                  <td>{row.project_title}</td>
+                  <td>{row.investigators}</td>
+                  <td>{row.animals_requested ?? "—"}</td>
+                  <td>{row.animals_approved ?? "—"}</td>
+                  <td>{row.remarks || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 

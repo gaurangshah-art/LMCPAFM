@@ -93,6 +93,11 @@ def test_meeting_details_include_agenda_discussion_slots(client, iaec_auth_heade
     )
     assert protocol_item["discussion"] == "The committee discussed the PCOS protocol."
 
+    approval_table = refreshed.json()["approval_table"]
+    assert approval_table[0]["project_id"] == "LMCP/IAEC/2026/8/025"
+    assert approval_table[0]["project_title"] == "PCOS protocol"
+    assert "Dr. Gaurang Shah" in approval_table[0]["investigators"]
+
     pdf = client.get(
         f"/iaec/meeting/{meeting_id}/schedule-v/download",
         headers=iaec_auth_headers,

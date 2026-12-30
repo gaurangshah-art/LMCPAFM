@@ -4,7 +4,6 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from crud.exceptions import CRUDNotFoundError
-from crud.formb_internal import get_meeting_form_b_summary
 from crud.formb_study_plan import get_study_plan_total_animals
 from crud.iaec_members import get_meeting_attendance
 from database.lmcpafm_models import Cage, IAECMeeting
@@ -97,8 +96,6 @@ def render_schedule_v_pdf(db: Session, meeting_id: int) -> bytes:
     if meeting is None:
         raise CRUDNotFoundError("Meeting not found.")
 
-    housing_capacity = get_total_housing_capacity(db)
-    protocol_rows = get_meeting_form_b_summary(db, meeting_id)
     attendance = get_meeting_attendance(db, meeting_id)
 
     from crud.iaec_meeting_minutes import build_meeting_agenda_minutes
@@ -182,60 +179,61 @@ def render_schedule_v_pdf(db: Session, meeting_id: int) -> bytes:
     )
     pdf.ln(1)
 
-    col_widths = [8, 48, 22, 38, 42, 18, 18, 22, 18, 36]
-    total_w = sum(col_widths)
-    scale = pdf.epw / total_w
-    col_widths = [w * scale for w in col_widths]
+    from crud.iaec_meeting_minutes import build_meeting_approval_table
+
+    approval_rows = build_meeting_approval_table(db, meeting_id)
+    raw_cols = [38, 62, 58, 24, 28, 50]
+    scale = pdf.epw / sum(raw_cols)
+    col_widths = [width * scale for width in raw_cols]
     headers = [
-        "S.",
-        "Title",
-        "Protocol",
-        "PI",
-        "Species/strain",
-        "Housing cap.",
-        "Proposed",
-        "Recommended",
-        "Rej/Def",
+        "Project ID",
+        "Project Title",
+        "Name of Investigators",
+        "No. of animals requested",
+        "No. of animals approved by IAEC",
         "Remarks",
     ]
-    pdf.set_font("Helvetica", "B", 6)
-    pdf.set_x(pdf.l_margin)
-    for width, header in zip(col_widths, headers):
-        pdf.cell(width, 5, _safe_text(header), border=1)
-    pdf.ln()
 
-    pdf.set_font("Helvetica", "", 6)
-    if not protocol_rows:
+    def _draw_approval_row(cells: list[str], *, header: bool = False) -> None:
+        line_h = 3.8
+        pdf.set_font("Helvetica", "B" if header else "", 7)
+        heights = [
+            max(1, len(pdf.multi_cell(width - 2, line_h, _safe_text(cell), split_only=True)))
+            for width, cell in zip(col_widths, cells)
+        ]
+        row_h = max(8, line_h * max(heights) + 2)
+        if pdf.get_y() + row_h > pdf.page_break_trigger:
+            pdf.add_page(orientation="L")
+            pdf.set_margins(10, 38, 10)
+            _draw_approval_row(headers, header=True)
+            pdf.set_font("Helvetica", "B" if header else "", 7)
+        y0 = pdf.get_y()
+        x = pdf.l_margin
+        for width, cell in zip(col_widths, cells):
+            pdf.rect(x, y0, width, row_h)
+            pdf.set_xy(x + 1, y0 + 1)
+            pdf.multi_cell(width - 2, line_h, _safe_text(cell))
+            x += width
+        pdf.set_xy(pdf.l_margin, y0 + row_h)
+
+    _draw_approval_row(headers, header=True)
+    if not approval_rows:
+        pdf.set_font("Helvetica", "", 8)
         pdf.set_x(pdf.l_margin)
         pdf.cell(sum(col_widths), 6, _safe_text("No protocols assigned to this meeting."), border=1, ln=True)
-    for index, row in enumerate(protocol_rows, start=1):
-        requirements = row.get("animal_requirements") or []
-        proposed = _proposed_animal_count(db, row["form_b_id"], requirements)
-        decision = (row.get("decision") or "").strip().lower()
-        rejected_deferred = "Rejected" if decision == "rejected" else ""
-        recommended = (
-            str(row["approved_animal_count"])
-            if row.get("approved_animal_count") is not None
-            else ("-" if not decision else decision.replace("_", " "))
+    for row in approval_rows:
+        requested = row.get("animals_requested")
+        approved = row.get("animals_approved")
+        _draw_approval_row(
+            [
+                row.get("project_id") or "Pending",
+                row.get("project_title") or "",
+                row.get("investigators") or "",
+                "-" if requested is None else str(requested),
+                "-" if approved is None else str(approved),
+                row.get("remarks") or "",
+            ]
         )
-        remarks = (row.get("decision_remarks") or "").strip()
-        cells = [
-            str(index),
-            (row.get("project_title") or "")[:80],
-            (row.get("protocol_number") or "Pending")[:20],
-            (row.get("investigator_name") or "")[:40],
-            _format_species_str(requirements)[:50],
-            str(housing_capacity),
-            str(proposed if proposed is not None else "-"),
-            recommended[:12],
-            rejected_deferred[:12],
-            remarks[:40],
-        ]
-        line_height = 5
-        pdf.set_x(pdf.l_margin)
-        for width, cell in zip(col_widths, cells):
-            pdf.cell(width, line_height, _safe_text(cell), border=1)
-        pdf.ln()
 
     protocol_discussions = [
         entry for entry in protocol_entries if (entry.get("discussion") or "").strip()

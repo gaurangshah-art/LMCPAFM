@@ -251,7 +251,11 @@ def get_meeting_details(db: Session, meeting_id: int):
     ]
     assigned_projects.sort(key=lambda row: protocol_number_sort_key(row.get("protocol_number")))
     from crud.iaec_members import get_meeting_attendance
-    from crud.iaec_meeting_minutes import build_meeting_agenda_minutes, normalize_agenda_discussions
+    from crud.iaec_meeting_minutes import (
+        build_meeting_agenda_minutes,
+        build_meeting_approval_table,
+        normalize_agenda_discussions,
+    )
 
     return {
         "meeting": {
@@ -270,6 +274,7 @@ def get_meeting_details(db: Session, meeting_id: int):
         "assigned_projects": assigned_projects,
         "attendance": get_meeting_attendance(db, meeting_id),
         "agenda_items": build_meeting_agenda_minutes(db, meeting),
+        "approval_table": build_meeting_approval_table(db, meeting_id),
     }
 
 

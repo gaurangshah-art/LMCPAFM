@@ -6,7 +6,8 @@ import re
 from sqlalchemy.orm import Session
 
 from crud.formb_internal import get_meeting_form_b_summary
-from crud.iaec_schedule_v_pdf import _default_item1_text
+from crud.iaec_meeting_documents import format_form_b_investigators
+from crud.iaec_schedule_v_pdf import _default_item1_text, _proposed_animal_count
 from database.lmcpafm_models import IAECMeeting
 
 _AGENDA_PREFIX_RE = re.compile(r"^(\d+[\.\)\:]\s+|[-*•]\s+)")
@@ -96,6 +97,41 @@ def build_meeting_agenda_minutes(db: Session, meeting: IAECMeeting) -> list[dict
             }
         )
     return items
+
+
+def _approved_animal_count(row: dict, requested: int | None) -> int | None:
+    if row.get("approved_animal_count") is not None:
+        return int(row["approved_animal_count"])
+    decision = (row.get("decision") or "").strip().lower()
+    if decision in {"approved", "approved_with_revisions"}:
+        return requested
+    if decision == "rejected":
+        return 0
+    return None
+
+
+def build_meeting_approval_table(db: Session, meeting_id: int) -> list[dict]:
+    rows: list[dict] = []
+    for row in get_meeting_form_b_summary(db, meeting_id):
+        requested = _proposed_animal_count(
+            db, row["form_b_id"], row.get("animal_requirements") or []
+        )
+        approved = _approved_animal_count(row, requested)
+        rows.append(
+            {
+                "project_id": row.get("protocol_number") or "Pending",
+                "project_title": row.get("project_title") or "",
+                "investigators": format_form_b_investigators(
+                    db, row["form_b_id"], row.get("investigator_name")
+                ),
+                "animals_requested": requested,
+                "animals_approved": approved,
+                "remarks": (row.get("decision_remarks") or "").strip(),
+                "decision": row.get("decision"),
+                "form_b_id": row["form_b_id"],
+            }
+        )
+    return rows
 
 
 def discussions_from_agenda_items(items: list[dict]) -> dict:
